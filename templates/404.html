@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Not found — N1 Hotspot Lab{% endblock %}
+{% block content %}
+<section class="state-panel">
+  <div class="state-icon">404</div>
+  <h2>That page is not on this road</h2>
+  <p>The dataset may have been deleted, or the link is wrong.</p>
+  <a href="{{ url_for('index') }}" class="btn btn-primary">Back to the overview</a>
+</section>
+{% endblock %}

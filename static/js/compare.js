@@ -1,0 +1,360 @@
+/* N1 Hotspot Lab — year comparison */
+(function () {
+  'use strict';
+
+  var N = window.N1;
+  var opts = null;
+  var state = { matchKm: 2, recurringOnly: true, data: null };
+  var chart = null;
+  var map = null;
+  var mapLayers = {};
+  var mapReady = false;
+  var requestSeq = 0;
+
+  function init(options) {
+    opts = options;
+    var toggles = document.getElementById('yearToggles');
+    if (!toggles) return;
+    toggles.addEventListener('change', function (ev) {
+      if (ev.target && ev.target.type === 'checkbox') fetchData();
+    });
+
+    document.getElementById('matchKm').addEventListener('change', function (ev) {
+      state.matchKm = Number(ev.target.value);
+      fetchData();
+    });
+    document.getElementById('selectAll').addEventListener('click', function () {
+      toggles.querySelectorAll('input[type="checkbox"]').forEach(function (cb) { cb.checked = true; });
+      fetchData();
+    });
+    document.getElementById('recurringOnly').addEventListener('change', function (ev) {
+      state.recurringOnly = ev.target.checked;
+      if (state.data) renderGroupTable(state.data);
+    });
+
+    fetchData();
+  }
+
+  function selectedIds() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#yearToggles input[type="checkbox"]:checked')
+    ).map(function (cb) { return cb.value; });
+  }
+
+  async function fetchData() {
+    var ids = selectedIds();
+    updateExport(ids, state.matchKm);
+    updateURL(ids);
+    var empty = document.getElementById('compareEmpty');
+    if (!ids.length) {
+      if (empty) empty.hidden = false;
+      state.data = null;
+      clearAll();
+      updateStats(null);
+      return;
+    }
+    if (empty) empty.hidden = true;
+
+    var seq = ++requestSeq;
+    setTableLoading();
+    try {
+      var data = await N.request('/api/compare?ids=' + encodeURIComponent(ids.join(',')) + '&match_km=' + encodeURIComponent(state.matchKm));
+      if (seq !== requestSeq) return;
+      if (data.error || !data.datasets.length) {
+        throw new Error(data.error || 'No built datasets in the selection.');
+      }
+      state.data = data;
+      renderChart(data);
+      renderMap(data);
+      renderGroupTable(data);
+      renderYearRankings(data);
+      updateStats(data);
+    } catch (err) {
+      if (seq !== requestSeq) return;
+      var head = document.getElementById('groupTableHead');
+      var body = document.getElementById('groupTableBody');
+      if (head) head.innerHTML = '';
+      if (body) body.innerHTML = '<tr><td class="table-empty">' + N.escapeHtml(err.message) + '</td></tr>';
+      N.toast(err.message, 'error');
+    }
+  }
+
+  function updateURL(ids) {
+    try {
+      var url = new URL(window.location.href);
+      if (ids.length) url.searchParams.set('ids', ids.join(','));
+      else url.searchParams.delete('ids');
+      history.replaceState(null, '', url.toString());
+    } catch (e) { /* noop */ }
+  }
+
+  function updateExport(ids, matchKm) {
+    var link = document.getElementById('exportCompare');
+    if (!link) return;
+    if (ids.length) {
+      link.href = '/api/compare/export?ids=' + encodeURIComponent(ids.join(',')) +
+        '&match_km=' + encodeURIComponent(matchKm || 2);
+      link.classList.remove('is-disabled');
+    } else {
+      link.href = '#';
+      link.classList.add('is-disabled');
+    }
+  }
+
+  function clearAll() {
+    if (chart) { chart.destroy(); chart = null; }
+    var head = document.getElementById('groupTableHead');
+    var body = document.getElementById('groupTableBody');
+    if (head) head.innerHTML = '';
+    if (body) body.innerHTML = '<tr><td class="table-empty">Select a year to see matching hotspots.</td></tr>';
+    var count = document.getElementById('groupCount');
+    if (count) count.textContent = 'No years selected';
+    var ranks = document.getElementById('yearRankings');
+    if (ranks) ranks.innerHTML = '';
+    var legend = document.getElementById('mapLegend');
+    if (legend) legend.innerHTML = '';
+    Object.keys(mapLayers).forEach(function (id) {
+      if (mapLayers[id]) map.removeLayer(mapLayers[id]);
+    });
+    mapLayers = {};
+  }
+
+  /* ------------------------------------------------------------------ stats */
+  function updateStats(data) {
+    var cells = document.querySelectorAll('#compareStats .stat-cell');
+    if (!cells.length) return;
+    if (!data) {
+      cells.forEach(function (c, i) {
+        var strong = c.querySelector('strong');
+        var note = c.querySelector('.stat-note');
+        if (strong) strong.textContent = '—';
+        if (note && i === 4) note.textContent = 'same place, multiple years';
+      });
+      return;
+    }
+    var crashes = data.datasets.reduce(function (sum, d) { return sum + (d.metrics.crashes || 0); }, 0);
+    var deaths = data.datasets.reduce(function (sum, d) { return sum + (d.metrics.deaths || 0); }, 0);
+    var topRepeat = data.groups.filter(function (g) { return g.years_seen >= 2; })
+      .sort(function (a, b) { return b.total_severity - a.total_severity; })[0];
+
+    setCell(cells[0], data.datasets.length, 'ready builds');
+    setCell(cells[1], data.recurring, 'seen in 2+ years');
+    setCell(cells[2], crashes, 'after dedupe, summed');
+    setCell(cells[3], deaths, 'summed across the selection');
+    setCell(cells[4], topRepeat ? topRepeat.total_severity : '—',
+      topRepeat ? topRepeat.name : 'no repeating hotspot');
+  }
+
+  function setCell(cell, value, note) {
+    var strong = cell.querySelector('strong');
+    var noteEl = cell.querySelector('.stat-note');
+    if (strong) strong.textContent = typeof value === 'number' ? N.num(value) : value;
+    if (noteEl) noteEl.textContent = note;
+  }
+
+  /* ------------------------------------------------------------------ chart */
+  function renderChart(data) {
+    var canvas = document.getElementById('compareChart');
+    if (!canvas) return;
+    if (chart) { chart.destroy(); chart = null; }
+    if (!data.datasets.length) return;
+    if (!N.chartAvailable(canvas)) return;
+
+    var ch = data.chart;
+    var options = N.baseChartOptions(true);
+    options.plugins.tooltip.callbacks = {
+      label: function (item) { return item.dataset.label + ': ' + N.num(item.raw); }
+    };
+    options.scales.x.ticks.maxRotation = data.datasets.length > 8 ? 35 : 0;
+    chart = new Chart(canvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ch.labels,
+        datasets: [
+          {
+            label: 'Crashes', data: ch.crashes, backgroundColor: N.colors.accent,
+            borderRadius: 5, borderSkipped: false, barPercentage: .56, order: 2, yAxisID: 'y'
+          },
+          {
+            label: 'Deaths', data: ch.deaths, type: 'line', borderColor: N.colors.teal,
+            backgroundColor: N.colors.teal, borderWidth: 2.2, pointRadius: 3.5,
+            pointBackgroundColor: '#fff', pointBorderWidth: 2, tension: .3, order: 0, yAxisID: 'y1'
+          },
+          {
+            label: 'Injuries', data: ch.injuries, type: 'line', borderColor: N.colors.gold,
+            backgroundColor: N.colors.gold, borderWidth: 1.8, borderDash: [4, 4],
+            pointRadius: 2.5, pointBackgroundColor: '#fff', pointBorderWidth: 1.5,
+            tension: .3, order: 1, yAxisID: 'y1'
+          }
+        ]
+      },
+      options: options
+    });
+  }
+
+  /* ------------------------------------------------------------------ map */
+  function initMap() {
+    if (mapReady) return true;
+    var el = document.getElementById('compareMap');
+    if (!el) return false;
+    if (!window.L) {
+      el.innerHTML = '<p class="muted" style="padding:30px;text-align:center">The map needs Leaflet from the internet.</p>';
+      return false;
+    }
+    map = L.map(el, { preferCanvas: true, scrollWheelZoom: true }).setView([23.4, 90.9], 8);
+    var sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      maxNativeZoom: 17, maxZoom: 19, attribution: 'Imagery &copy; Esri'
+    }).addTo(map);
+    var streets = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxNativeZoom: 17, maxZoom: 19, attribution: 'Tiles &copy; Esri'
+    });
+    var labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+      maxNativeZoom: 17, maxZoom: 19
+    }).addTo(map);
+    L.control.layers({ 'Satellite': sat, 'Streets': streets }, { 'Place names': labels }, { collapsed: true }).addTo(map);
+    L.control.scale({ imperial: false }).addTo(map);
+    mapReady = true;
+    setTimeout(function () { map.invalidateSize(); }, 150);
+    return true;
+  }
+
+  function renderMap(data) {
+    if (!initMap()) return;
+    Object.keys(mapLayers).forEach(function (id) {
+      if (mapLayers[id]) map.removeLayer(mapLayers[id]);
+    });
+    mapLayers = {};
+    var bounds = [];
+
+    data.datasets.forEach(function (ds) {
+      var group = L.layerGroup();
+      (ds.hotspots || []).forEach(function (h) {
+        var color = ds.color;
+        L.circle([h.lat, h.lon], {
+          radius: h.radius_m, color: color, weight: 2.2,
+          fillColor: color, fillOpacity: .16
+        }).bindPopup(popupHtml(ds, h)).addTo(group);
+        var html = '<div class="cmp-marker' + (h.rank > 9 ? ' is-small' : '') + '" style="background:' + color + '">' + h.rank + '</div>';
+        L.marker([h.lat, h.lon], {
+          icon: L.divIcon({ className: '', html: html, iconSize: [24, 24], iconAnchor: [12, 12] }),
+          title: ds.label + ' #' + h.rank + ' · ' + h.main_place
+        }).bindPopup(popupHtml(ds, h)).addTo(group);
+        bounds.push([h.lat, h.lon]);
+      });
+      group.addTo(map);
+      mapLayers[ds.id] = group;
+    });
+
+    renderMapLegend(data);
+    if (bounds.length) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+    } else {
+      map.setView([23.4, 90.9], 8);
+    }
+    setTimeout(function () { map.invalidateSize(); }, 100);
+  }
+
+  function popupHtml(ds, h) {
+    var night = (h.night_share === null || h.night_share === undefined) ? 'unknown' : Math.round(h.night_share * 100) + '%';
+    return '<div style="min-width:190px">' +
+      '<strong style="font-size:12px">' + N.escapeHtml(h.main_place) + '</strong><br>' +
+      '<span style="color:#6f7a74">' + N.escapeHtml(ds.label) + ' · hotspot #' + h.rank + '</span><br>' +
+      N.num(h.crashes) + ' crashes · ' + N.num(h.deaths) + ' deaths · ' + N.num(h.injuries) + ' injured<br>' +
+      'Severity ' + N.num(h.severity) + ' · night ' + night + '<br>' +
+      '<a href="https://www.google.com/maps?q=' + h.lat + ',' + h.lon + '" target="_blank" rel="noopener" style="color:#b43e1b">Open in Google Maps ↗</a>' +
+      '</div>';
+  }
+
+  function renderMapLegend(data) {
+    var legend = document.getElementById('mapLegend');
+    if (!legend) return;
+    legend.innerHTML = '<div class="map-legend-title">Years on this map</div>' + data.datasets.map(function (ds) {
+      return '<label><input type="checkbox" checked value="' + N.escapeHtml(ds.id) + '"><span class="swatch" style="background:' + ds.color + '"></span>' + N.escapeHtml(ds.label) + '</label>';
+    }).join('');
+    legend.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        var layer = mapLayers[cb.value];
+        if (!layer) return;
+        if (cb.checked) layer.addTo(map);
+        else map.removeLayer(layer);
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------ groups */
+  function setTableLoading() {
+    var head = document.getElementById('groupTableHead');
+    var body = document.getElementById('groupTableBody');
+    if (head) head.innerHTML = '<tr><th>Stretch</th><th>Seen</th><th>Crashes</th><th>Deaths</th></tr>';
+    if (body) body.innerHTML = '<tr><td class="table-empty"><span class="spinner"></span> Matching hotspots across years…</td></tr>';
+    var count = document.getElementById('groupCount');
+    if (count) count.textContent = 'Matching…';
+  }
+
+  function renderGroupTable(data) {
+    var head = document.getElementById('groupTableHead');
+    var body = document.getElementById('groupTableBody');
+    var count = document.getElementById('groupCount');
+    if (!head || !body) return;
+
+    head.innerHTML = '<tr><th>Stretch</th><th>Seen</th><th class="num">Crashes</th><th class="num">Deaths</th>' +
+      data.datasets.map(function (ds) {
+        return '<th><span style="display:inline-flex;align-items:center;gap:5px"><i style="width:7px;height:7px;border-radius:2px;background:' + ds.color + ';display:inline-block"></i>' + N.escapeHtml(ds.label) + '</span></th>';
+      }).join('') + '</tr>';
+
+    var groups = data.groups;
+    if (state.recurringOnly) groups = groups.filter(function (g) { return g.years_seen >= 2; });
+
+    if (!groups.length) {
+      body.innerHTML = '<tr><td class="table-empty" colspan="' + (4 + data.datasets.length) + '">' +
+        (state.recurringOnly
+          ? 'No hotspot is shared by two or more of the selected years at this match radius. Uncheck “Only stretches seen in 2+ years” to see every matched row.'
+          : 'No hotspots in the selected years.') +
+        '</td></tr>';
+      count.textContent = '0 stretches shown';
+      return;
+    }
+
+    body.innerHTML = groups.map(function (g) {
+      var dots = data.datasets.map(function (ds) {
+        return '<i style="background:' + ds.color + ';opacity:' + (g.members[ds.id] ? 1 : .15) + '"></i>';
+      }).join('');
+      var cells = data.datasets.map(function (ds) {
+        var m = g.members[ds.id];
+        if (!m) return '<td class="muted">—</td>';
+        return '<td><div class="year-cell">' +
+          '<span class="yc-top"><span class="yc-rank">#' + m.rank + '</span><span>' + N.num(m.crashes) + ' cr</span></span>' +
+          '<span class="yc-meta">' + N.num(m.deaths) + ' dead · sev ' + N.num(m.severity) + '</span>' +
+          '</div></td>';
+      }).join('');
+      return '<tr>' +
+        '<td><div class="compare-loc"><strong>' + N.escapeHtml(g.name) + '</strong><span>' + N.escapeHtml(g.district) + '</span></div></td>' +
+        '<td><span class="year-seen">' + dots + '</span> <span class="muted" style="font-size:10px;margin-left:4px">' + g.years_seen + ' / ' + data.datasets.length + '</span></td>' +
+        '<td class="num">' + N.num(g.total_crashes) + '</td>' +
+        '<td class="num">' + N.num(g.total_deaths) + '</td>' +
+        cells +
+        '</tr>';
+    }).join('');
+
+    count.textContent = N.num(groups.length) + ' stretches shown · ' + N.num(data.recurring) + ' recurring across the full selection';
+  }
+
+  function renderYearRankings(data) {
+    var wrap = document.getElementById('yearRankings');
+    if (!wrap) return;
+    wrap.innerHTML = data.datasets.map(function (ds) {
+      var rows = (ds.hotspots || []).slice().sort(function (a, b) { return a.rank - b.rank; }).slice(0, 5);
+      return '<article class="year-rank-card" style="--swatch:' + ds.color + '">' +
+        '<h3><a href="/year/' + N.escapeHtml(ds.id) + '">' + N.escapeHtml(ds.label) + ' →</a>' +
+        '<span>' + N.num(ds.metrics.crashes) + ' crashes</span></h3>' +
+        (rows.length
+          ? '<ol class="year-rank-list">' + rows.map(function (h) {
+              return '<li><span class="n">#' + h.rank + '</span><span class="p" title="' + N.escapeHtml(h.main_place) + '">' + N.escapeHtml(h.main_place) + '</span><span class="s">' + N.num(h.deaths) + ' dead</span></li>';
+            }).join('') + '</ol>'
+          : '<p class="muted" style="font-size:11px;margin-top:10px">No ranked hotspots.</p>') +
+        '</article>';
+    }).join('');
+  }
+
+  window.N1Compare = { init: init };
+})();

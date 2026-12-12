@@ -1,0 +1,9 @@
+# Runtime data is stored in GitHub Releases (or locally), never in git.
+data/
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store

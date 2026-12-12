@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block title %}N1 Hotspot Lab — year-by-year crash atlas{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <div class="eyebrow"><span class="pulse-dot"></span> N1 · Crash intelligence</div>
+    <h1>Every year of the highway, <em>mapped.</em></h1>
+    <p class="hero-lede">
+      Upload a year of crash reports. The same hotspot agent cleans the data, merges duplicate
+      reports, finds the dangerous stretches and builds ranked tables, satellite maps, a live
+      map and a KML file — all in one place.
+    </p>
+    <div class="hero-actions">
+      <a href="{{ url_for('upload_page') }}" class="btn btn-primary">
+        Upload a CSV
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9m0 0L8.5 4.5M12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      {% if datasets %}
+      <a href="{{ url_for('compare_page') }}" class="btn btn-ghost">Compare years</a>
+      {% else %}
+      <a href="#how-it-works" class="btn btn-ghost">How it works</a>
+      {% endif %}
+    </div>
+    <div class="hero-foot">
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.7 3.5 3.6v3.8c0 3 1.9 5.6 4.5 6.9 2.6-1.3 4.5-3.9 4.5-6.9V3.6L8 1.7Z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m5.8 8 1.5 1.5 3-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg> {% if store_info.enabled %}Synced to GitHub{% else %}Stays on this computer{% endif %}</span>
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h11M4.5 2.5v2m7-2v2M3 2.5h10a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3A.5.5 0 0 1 3 2.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg> Year by year</span>
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 8h11.6M8 2.2c1.8 1.6 2.7 3.6 2.7 5.8S9.8 12.2 8 13.8M8 2.2C6.2 3.8 5.3 5.8 5.3 8s.9 4.2 2.7 5.8" fill="none" stroke="currentColor" stroke-width="1.1"/></svg> KML + satellite</span>
+    </div>
+  </div>
+
+  <div class="hero-visual">
+    {% if latest %}
+    <a class="hero-shot" href="{{ url_for('year_page', dataset_id=latest.id) }}">
+      <div class="hero-shot-bar">
+        <span class="live-dot"></span> Latest build · {{ latest.label }}
+        <span class="hero-shot-open">Open year →</span>
+      </div>
+      {% if latest.build.outputs.thumb %}
+      <img src="{{ url_for('serve_output', dataset_id=latest.id, filename=latest.build.outputs.thumb) }}" alt="Satellite hotspot map for {{ latest.label }}" loading="eager">
+      {% elif latest.build.outputs.map_png %}
+      <img src="{{ url_for('serve_output', dataset_id=latest.id, filename=latest.build.outputs.map_png) }}" alt="Hotspot map for {{ latest.label }}">
+      {% endif %}
+      <div class="hero-shot-stats">
+        <div><strong>{{ latest.build.metrics.crashes|nice }}</strong><span>crashes</span></div>
+        <div><strong>{{ latest.build.metrics.deaths|nice }}</strong><span>deaths</span></div>
+        <div><strong>{{ latest.build.metrics.hotspots }}</strong><span>hotspots</span></div>
+      </div>
+    </a>
+    <div class="hero-deco hero-deco-a"></div>
+    <div class="hero-deco hero-deco-b"></div>
+    {% else %}
+    <div class="hero-empty">
+      <div class="road-art" aria-hidden="true">
+        <span class="road-line"></span>
+        <span class="road-dot d1"></span><span class="road-dot d2"></span><span class="road-dot d3"></span>
+      </div>
+      <h3>Your first year starts here</h3>
+      <p>Drop in any CSV with latitude and longitude. The lab does the rest.</p>
+      <a href="{{ url_for('upload_page') }}" class="btn btn-dark btn-sm">Choose a CSV</a>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="stats-strip" aria-label="Dataset totals">
+  <div class="stat-cell">
+    <span class="stat-kicker">Years mapped</span>
+    <strong>{{ datasets|length }}</strong>
+    <span class="stat-note">{{ 'ready to explore' if datasets else 'waiting for a CSV' }}</span>
+  </div>
+  <div class="stat-cell">
+    <span class="stat-kicker">Crashes mapped</span>
+    <strong>{{ totals.crashes|nice }}</strong>
+    <span class="stat-note">after duplicate reports are merged</span>
+  </div>
+  <div class="stat-cell">
+    <span class="stat-kicker">Lives lost</span>
+    <strong>{{ totals.deaths|nice }}</strong>
+    <span class="stat-note">across all uploaded years</span>
+  </div>
+  <div class="stat-cell">
+    <span class="stat-kicker">People injured</span>
+    <strong>{{ totals.injuries|nice }}</strong>
+    <span class="stat-note">reported injuries</span>
+  </div>
+  <div class="stat-cell stat-cell-accent">
+    <span class="stat-kicker">Hotspots surfaced</span>
+    <strong>{{ totals.hotspots|nice }}</strong>
+    <span class="stat-note">ranked danger stretches</span>
+  </div>
+</section>
+
+{% if building %}
+<section class="notice-row">
+  {% for ds in building %}
+  <div class="notice-card">
+    <span class="spinner"></span>
+    <div>
+      <strong>{{ ds.label }} is being built</strong>
+      <span>The ranked table, maps and KML will appear here automatically.</span>
+    </div>
+    <a href="{{ url_for('upload_page') }}#progress" class="notice-link">Check progress →</a>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if datasets|length > 1 %}
+<section class="section">
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">The long view</div>
+      <h2>How the years compare</h2>
+    </div>
+    <a href="{{ url_for('compare_page') }}" class="text-link">Open full comparison →</a>
+  </div>
+  <div class="chart-card">
+    <div class="chart-card-head">
+      <div>
+        <h3>Crashes, deaths &amp; injuries</h3>
+        <p>Each uploaded dataset contributes one point. Hover the bars for exact counts.</p>
+      </div>
+      <div class="chart-legend" aria-hidden="true">
+        <span><i style="background:#e2542c"></i>Crashes</span>
+        <span><i style="background:#146b5e"></i>Deaths</span>
+        <span><i style="background:#d9a441"></i>Injuries</span>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="overviewChart"></canvas></div>
+  </div>
+</section>
+{% endif %}
+
+<section class="section">
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">The archive</div>
+      <h2>Browse by year</h2>
+    </div>
+    <div class="section-actions">
+      <a href="{{ url_for('upload_page') }}" class="text-link">Add another year →</a>
+    </div>
+  </div>
+
+  {% if datasets %}
+  <div class="year-grid">
+    {% for ds in datasets %}
+    <a class="year-card" href="{{ url_for('year_page', dataset_id=ds.id) }}">
+      <div class="year-card-media">
+        {% if ds.build.outputs.thumb %}
+        <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=ds.build.outputs.thumb) }}" alt="Hotspot map for {{ ds.label }}" loading="lazy">
+        {% elif ds.build.outputs.map_png %}
+        <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=ds.build.outputs.map_png) }}" alt="Hotspot map for {{ ds.label }}" loading="lazy">
+        {% endif %}
+        <div class="year-card-grad"></div>
+        <span class="year-chip">{{ ds.label }}</span>
+        {% if ds.is_sample %}<span class="sample-chip">Sample</span>{% endif %}
+        <span class="year-card-arrow">→</span>
+      </div>
+      <div class="year-card-body">
+        <div class="year-card-title">
+          <h3>{{ ds.label }}</h3>
+          <span class="method-chip">{{ ds.build.summary.method }}</span>
+        </div>
+        <div class="year-card-metrics">
+          <div><strong>{{ ds.build.metrics.crashes|nice }}</strong><span>crashes</span></div>
+          <div><strong>{{ ds.build.metrics.deaths|nice }}</strong><span>deaths</span></div>
+          <div><strong>{{ ds.build.metrics.hotspots }}</strong><span>hotspots</span></div>
+        </div>
+        <div class="year-card-foot">
+          <span>{{ ds.source_filename|truncate(34, true) }}</span>
+          <span>{{ ds.build.summary.reliable|nice }} reliable points</span>
+        </div>
+      </div>
+    </a>
+    {% endfor %}
+    <a class="year-card year-card-add" href="{{ url_for('upload_page') }}">
+      <div class="add-plus">+</div>
+      <h3>Add a year</h3>
+      <p>Upload a CSV and the whole agent runs again.</p>
+    </a>
+  </div>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-icon">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 40 19 8h10l9 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M14 27h20M22 15v5M27 30v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="15.5" cy="22" r="2.6" fill="#e2542c"/><circle cx="33" cy="33" r="2.6" fill="#e2542c"/></svg>
+    </div>
+    <h3>No years in the lab yet</h3>
+    <p>Upload a crash CSV with latitude and longitude columns. If the file covers several years, the lab can split it into one dataset per year automatically.</p>
+    <div class="empty-actions">
+      <a href="{{ url_for('upload_page') }}" class="btn btn-primary">Upload your first CSV</a>
+      <button class="btn btn-ghost" data-sample="quick">Try the bundled sample</button>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<section class="section" id="how-it-works">
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">Under the hood</div>
+      <h2>The same mechanism as your agent</h2>
+    </div>
+    <p class="section-aside">No black box. Every run exposes its settings, duplicate counts, reliable points and hold-out score.</p>
+  </div>
+  <div class="method-grid">
+    <article class="method-step">
+      <span class="step-no">01</span>
+      <div class="step-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <h3>Upload a year</h3>
+      <p>CSV in, with latitude and longitude. Files spanning multiple years can be split into one build per year.</p>
+    </article>
+    <article class="method-step">
+      <span class="step-no">02</span>
+      <div class="step-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </div>
+      <h3>Clean &amp; dedupe</h3>
+      <p>Same crash reported twice is merged by coordinate and date, or by place name and day. Snap distance decides which points are trusted.</p>
+    </article>
+    <article class="method-step">
+      <span class="step-no">03</span>
+      <div class="step-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="7.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="14.5" cy="15.5" r="2.7" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6.5" cy="17" r="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </div>
+      <h3>Cluster &amp; rank</h3>
+      <p>DBSCAN or a sliding window groups nearby crashes. Hotspots are ranked by severity: deaths ×3 + injuries.</p>
+    </article>
+    <article class="method-step">
+      <span class="step-no">04</span>
+      <div class="step-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-4.7 6-11a6 6 0 1 0-12 0c0 6.3 6 11 6 11Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </div>
+      <h3>Maps, KML, compare</h3>
+      <p>Get the ranked CSV, satellite PNGs, interactive Leaflet map and Google Earth KML. Then put every year side by side.</p>
+    </article>
+  </div>
+  <div class="settings-note">
+    <span class="mono-pill">--eps-km 2</span>
+    <span class="mono-pill">--min-events 2</span>
+    <span class="mono-pill">--max-snap-m 1500</span>
+    <span class="mono-pill">--death-weight 3</span>
+    <span class="mono-pill">--top 7</span>
+    <span class="mono-pill">--method auto</span>
+    <p>Defaults mirror <code>n1_hotspots_v2.py</code>; every knob is adjustable per build.</p>
+  </div>
+</section>
+
+{% if datasets|length > 1 %}
+<script id="overview-data" type="application/json">{{ chart|tojson }}</script>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    document.querySelectorAll('[data-sample]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        btn.textContent = 'Starting the build…';
+        N1.startSample('quick').then(function (res) {
+          N1.toast('Sample build started — the maps will appear when it finishes.');
+          setTimeout(function () { window.location.href = '/upload?job=' + encodeURIComponent(res.job.id) + '#progress'; }, 700);
+        }).catch(function (err) {
+          btn.disabled = false;
+          btn.textContent = 'Try the bundled sample';
+          N1.toast(err.message, 'error');
+        });
+      });
+    });
+    var dataEl = document.getElementById('overview-data');
+    var canvas = document.getElementById('overviewChart');
+    if (dataEl && canvas && window.Chart) {
+      var data = JSON.parse(dataEl.textContent);
+      N1.charts.overview(canvas, data);
+    }
+  })();
+</script>
+{% endblock %}

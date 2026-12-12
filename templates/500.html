@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Server error — N1 Hotspot Lab{% endblock %}
+{% block content %}
+<section class="state-panel">
+  <div class="state-icon state-icon-bad">!</div>
+  <h2>Something went wrong on the server</h2>
+  <p>The details are in <code>data/app.log</code>. Your datasets are safe.</p>
+  <a href="{{ url_for('index') }}" class="btn btn-primary">Back to the overview</a>
+</section>
+{% endblock %}

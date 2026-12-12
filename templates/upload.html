@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Upload a year — N1 Hotspot Lab{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span><span>Upload</span>
+    </nav>
+    <h1>Feed the lab.</h1>
+    <p class="page-sub">Drop in one CSV per year — or a single file covering many years and let the lab split it.</p>
+  </div>
+</div>
+
+<div class="upload-layout">
+  <section class="upload-main">
+    <form id="uploadForm" class="upload-card" novalidate>
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose CSV files">
+        <input type="file" id="fileInput" name="files" accept=".csv,.txt" multiple hidden>
+        <div class="dropzone-icon">
+          <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M22 9v18m0-18-7 7m7-7 7 7M9 29v4a3 3 0 0 0 3 3h20a3 3 0 0 0 3-3v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h2>Drop CSV files here</h2>
+        <p>or <span class="link-like">browse your computer</span> · one or many years at once</p>
+        <div class="dropzone-hints">
+          <span>UTF-8 or Excel CSV</span><span>up to 40 MB total</span><span>.csv or .txt</span>
+        </div>
+      </div>
+
+      <div class="file-list" id="fileList" hidden></div>
+
+      <div class="upload-fields">
+        <label class="field" id="labelField">
+          <span>Dataset label <em>optional</em></span>
+          <input type="text" name="label" maxlength="80" placeholder="e.g. 2023 — or leave blank to detect the year">
+          <small>Only used when uploading a single file. Year-split datasets are labelled by year automatically.</small>
+        </label>
+      </div>
+
+      <div class="option-panel">
+        <h3>How to build it</h3>
+        <label class="option-row">
+          <input type="checkbox" name="split_by_year" checked>
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="option-copy">
+            <strong>Split multi-year files into one dataset per year</strong>
+            <small>The best way to compare year by year. Each year is cleaned and clustered separately.</small>
+          </span>
+        </label>
+        <label class="option-row">
+          <input type="checkbox" name="snap_to_n1">
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="option-copy">
+            <strong>Snap coordinates onto the N1 centreline first</strong>
+            <small>Optional. Uses the cached OpenStreetMap N1 geometry. Points far from the road get flagged for review.</small>
+          </span>
+        </label>
+        <label class="option-row">
+          <input type="checkbox" name="satellite" checked>
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="option-copy">
+            <strong>Use satellite imagery in the PNG maps</strong>
+            <small>Downloads Esri tiles once, then caches them. Turn off for a plain dark background.</small>
+          </span>
+        </label>
+        <label class="option-row">
+          <input type="checkbox" name="zoom_pngs" checked>
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="option-copy">
+            <strong>Draw a close-up PNG for every hotspot</strong>
+            <small>Adds the “Hotspot close-ups” gallery. Turn off for a faster, lighter build.</small>
+          </span>
+        </label>
+      </div>
+
+      <details class="advanced">
+        <summary>
+          <span>Advanced agent settings</span>
+          <span class="advanced-hint">defaults match <code>n1_hotspots_v2.py</code></span>
+        </summary>
+        <div class="advanced-body">
+          <div class="form-row form-row-3">
+            <label>Clustering method
+              <select name="method">
+                <option value="auto" selected>Auto (recommended)</option>
+                <option value="dbscan">DBSCAN</option>
+                <option value="windows">Sliding window</option>
+              </select>
+            </label>
+            <label>Top hotspots
+              <input type="number" name="top" min="1" max="30" step="1" value="7">
+            </label>
+            <label>Crashes needed per hotspot
+              <input type="number" name="min_events" min="1" max="50" step="1" value="2">
+            </label>
+          </div>
+          <div class="form-row form-row-3">
+            <label>DBSCAN gap (km)
+              <input type="number" name="eps_km" min="0.1" max="20" step="0.1" value="2">
+            </label>
+            <label>Sliding window radius (km)
+              <input type="number" name="window_km" min="0.1" max="20" step="0.1" value="1">
+            </label>
+            <label>Max snap distance (m)
+              <input type="number" name="max_snap_m" min="0" max="20000" step="50" value="1500">
+            </label>
+          </div>
+          <div class="form-row form-row-3">
+            <label>Death weight
+              <input type="number" name="death_weight" min="0" max="20" step="0.5" value="3">
+            </label>
+            <label>Smallest circle (m)
+              <input type="number" name="min_radius" min="50" max="10000" step="50" value="500">
+            </label>
+            <label>Largest circle (m)
+              <input type="number" name="max_radius" min="50" max="20000" step="50" value="1000">
+            </label>
+          </div>
+          <div class="check-grid">
+            <label class="check"><input type="checkbox" name="ignore_placeholder_times"> Treat 0:00 / 12:00 placeholder times as unknown</label>
+            <label class="check"><input type="checkbox" name="only_n1"> Keep only rows whose road_name is N1</label>
+            <label class="check"><input type="checkbox" name="no_dedupe"> Do not merge duplicate reports</label>
+          </div>
+        </div>
+      </details>
+
+      <div class="upload-submit">
+        <p>Builds run one after another on this computer. A year with close-ups usually takes 10–40 seconds.</p>
+        <button type="submit" class="btn btn-primary" id="buildBtn">
+          Build hotspots
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9m0 0L8.5 4.5M12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </form>
+
+    <section class="progress-card" id="progress" hidden>
+      <div class="progress-head">
+        <div>
+          <span class="eyebrow" id="progressEyebrow">Agent running</span>
+          <h2 id="progressTitle">Building hotspots</h2>
+          <p id="progressMessage">Waiting to start…</p>
+        </div>
+        <div class="progress-pct" id="progressPct">0%</div>
+      </div>
+      <div class="progress-track"><i id="progressBar" style="width:0%"></i></div>
+      <div class="progress-meta">
+        <span id="progressCurrent">—</span>
+        <span id="progressCompleted">0 / 0 builds</span>
+      </div>
+      <div class="job-results" id="jobResults"></div>
+    </section>
+  </section>
+
+  <aside class="upload-side">
+    <div class="side-note-card">
+      <span class="eyebrow">CSV checklist</span>
+      <h3>What the agent expects</h3>
+      <ul class="check-list">
+        <li class="required"><span>Required</span><strong>latitude</strong> and <strong>longitude</strong> columns</li>
+        <li><span>Helpful</span><strong>accident_date</strong> and <strong>accident_time</strong> for year split and night share</li>
+        <li><span>Helpful</span><strong>death_count</strong>, <strong>injury_count</strong> for the severity score</li>
+        <li><span>Used when present</span><strong>village_area</strong>, <strong>district</strong>, <strong>police_station</strong>, <strong>vehicle_type</strong>, <strong>accident_type</strong></li>
+        <li><span>Optional</span><strong>snap_distance_m</strong> — if absent, every point is trusted</li>
+      </ul>
+      <p class="side-fineprint">Column names are matched leniently (<code>lat</code>, <code>lon</code>, <code>deaths</code>, <code>timestamp</code>…). Rows without usable coordinates are left out and counted in the report.</p>
+    </div>
+
+    <div class="side-note-card side-sample">
+      <span class="eyebrow">No CSV handy?</span>
+      <h3>Try the bundled sample</h3>
+      <p>Two years of N1 crashes (2015 and 2016), already set up to split and build. It is clearly marked as a sample and can be deleted anytime.</p>
+      <button type="button" class="btn btn-dark btn-sm btn-block" id="sampleBtn" {{ 'disabled' if not has_quick_sample }}>
+        Load sample 2015–2016
+      </button>
+      {% if not has_quick_sample %}<small>The sample file is not installed.</small>{% endif %}
+    </div>
+
+    <div class="side-note-card side-outcomes">
+      <span class="eyebrow">What comes out</span>
+      <div class="outcome-grid">
+        <span><i>PNG</i>Satellite overview + close-ups</span>
+        <span><i>HTML</i>Interactive Leaflet map</span>
+        <span><i>KML</i>Google Earth / My Maps</span>
+        <span><i>CSV</i>Ranked hotspots + clean crashes</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+  (function () {
+    document.querySelectorAll('a[href^="/source/"]').forEach(function () {});
+  })();
+</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/upload.js') }}"></script>
+<script>
+  N1Upload.init({
+    hasBuilds: {{ 'true' if datasets else 'false' }}
+  });
+</script>
+{% endblock %}

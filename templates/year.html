@@ -1,0 +1,529 @@
+{% extends "base.html" %}
+{% set b = ds.build %}
+{% set cfg = ds.config or {} %}
+{% set s = b.summary if b else none %}
+{% block title %}{{ ds.label }} hotspots — N1 Hotspot Lab{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span><span>{{ ds.label }}</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>{{ ds.label }}</h1>
+      {% if ds.is_sample %}<span class="pill pill-soft">Sample</span>{% endif %}
+      {% if ds.status == 'building' %}<span class="pill pill-warn"><span class="spinner spinner-xs"></span> Building</span>{% endif %}
+      {% if ds.status == 'error' %}<span class="pill pill-bad">Build failed</span>{% endif %}
+    </div>
+    <p class="page-sub">
+      {{ ds.source_filename }}
+      {% if b %} · built {{ (ds.built_at or b.built_at or '')[:16]|replace('T', ' ') }}{% endif %}
+      {% if b %} · {{ s.method }} clustering{% endif %}
+    </p>
+  </div>
+  <div class="head-actions">
+    {% if b %}
+    <a href="{{ url_for('compare_page') }}" class="btn btn-ghost btn-sm">Compare years</a>
+    <button type="button" class="btn btn-dark btn-sm" data-open-rebuild>Rebuild</button>
+    {% endif %}
+    <a href="{{ url_for('upload_page') }}" class="btn btn-primary btn-sm">+ Add year</a>
+    <button type="button" class="icon-btn" title="Delete this dataset" data-delete-dataset aria-label="Delete this dataset">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6m-5.5 0 .6 9.1A1.5 1.5 0 0 0 8.6 16.5h2.8a1.5 1.5 0 0 0 1.5-1.4L13.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</div>
+
+{% if ds.last_error and b %}
+<div class="inline-alert inline-alert-warn">
+  <strong>The last rebuild did not finish.</strong> Showing the previous successful build. {{ ds.last_error }}
+</div>
+{% endif %}
+
+{% if b %}
+<section class="stat-grid" aria-label="Build statistics">
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#fdece5;--ink-tint:#b8401c">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 18s6-5.2 6-10.5A6 6 0 1 0 4 7.5C4 12.8 10 18 10 18Z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="7.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    </span>
+    <div><span>Crashes used</span><strong>{{ b.metrics.crashes|nice }}</strong></div>
+    <small>{{ s.duplicates_merged }} duplicate reports merged</small>
+  </article>
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#f7e9e7;--ink-tint:#9b2c22">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17V6M6 9l4-4 4 4M4 15h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </span>
+    <div><span>Deaths</span><strong>{{ b.metrics.deaths|nice }}</strong></div>
+    <small>a death weighs ×{{ '%g'|format(cfg.death_weight or 3) }} in the score</small>
+  </article>
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#eef2e4;--ink-tint:#5d7328">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </span>
+    <div><span>Injured</span><strong>{{ b.metrics.injuries|nice }}</strong></div>
+    <small>reported injuries</small>
+  </article>
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#e9f0ef;--ink-tint:#0f6558">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16 7 5l3 6 2.5-3L17 16H3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </span>
+    <div><span>Severity score</span><strong>{{ b.metrics.severity|nice }}</strong></div>
+    <small>deaths ×{{ '%g'|format(cfg.death_weight or 3) }} + injuries</small>
+  </article>
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#fbf0dc;--ink-tint:#9a6a16">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="9" r="1.7" fill="currentColor"/><path d="M10 3v1M10 15v1M4 9h1M15 9h1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </span>
+    <div><span>Hotspots</span><strong>{{ b.metrics.hotspots }}</strong></div>
+    <small>top {{ b.metrics.shown }} shown on the maps</small>
+  </article>
+  <article class="stat">
+    <span class="stat-icon" style="--tint:#ebedf3;--ink-tint:#405179">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.5A6 6 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </span>
+    <div><span>At night</span><strong>{{ ((s.night_share or 0) * 100)|round|int }}%</strong></div>
+    <small>of crashes with a known time</small>
+  </article>
+</section>
+
+<nav class="tabs" role="tablist" aria-label="Year views">
+  <button class="tab-btn is-active" data-tab="map" role="tab" aria-selected="true">Live map</button>
+  <button class="tab-btn" data-tab="satellite" role="tab" aria-selected="false">Satellite map</button>
+  <button class="tab-btn" data-tab="gallery" role="tab" aria-selected="false">Hotspot close-ups <span class="tab-count">{{ b.outputs.zoom_pngs|length }}</span></button>
+  <button class="tab-btn" data-tab="crashes" role="tab" aria-selected="false">Crash log</button>
+  <button class="tab-btn" data-tab="trends" role="tab" aria-selected="false">Trends</button>
+  <button class="tab-btn" data-tab="downloads" role="tab" aria-selected="false">Downloads</button>
+</nav>
+
+<section class="tab-panel is-active" id="tab-map" data-panel="map" role="tabpanel">
+  <div class="map-layout">
+    <div class="map-frame">
+      <iframe title="Interactive hotspot map for {{ ds.label }}" src="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.streetmap_html) }}" loading="lazy"></iframe>
+    </div>
+    <aside class="side-card">
+      <div class="side-card-head">
+        <span class="eyebrow">Ranked on the map</span>
+        <h3>Top {{ b.hotspots|length }} hotspots</h3>
+      </div>
+      <ol class="hotspot-list">
+        {% for h in b.hotspots %}
+        <li>
+          <span class="rank-badge">{{ h.rank }}</span>
+          <div class="hotspot-copy">
+            <strong>{{ h.main_place }}</strong>
+            <span>{{ h.district }}{% if h.police_station and h.police_station != 'Unknown' %} · {{ h.police_station }}{% endif %}</span>
+            <em>{{ h.crashes }} crashes · {{ h.deaths }} deaths · {{ h.injuries }} injured</em>
+          </div>
+          <a class="mini-link" href="https://www.google.com/maps?q={{ h.lat }},{{ h.lon }}" target="_blank" rel="noopener" title="Open in Google Maps">↗</a>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if s.holdout %}
+      <div class="holdout">
+        <div class="holdout-num">{{ (s.holdout.share * 100)|round|int }}%</div>
+        <div>
+          <strong>Hold-out check</strong>
+          <p>Hotspots found from crashes up to {{ s.holdout.cut_date }} caught {{ s.holdout.hit }} of {{ s.holdout.tested }} later crashes within {{ '%g'|format(s.holdout.reach_km) }} km.</p>
+        </div>
+      </div>
+      {% endif %}
+      <div class="map-legend-note">
+        <span><i class="dot dot-orange"></i>Hotspot circle (true radius)</span>
+        <span><i class="dot dot-yellow"></i>Reliable crash point</span>
+        <span><i class="dot dot-hollow"></i>Needs location check</span>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<section class="tab-panel" id="tab-satellite" data-panel="satellite" role="tabpanel" hidden>
+  <div class="satellite-layout">
+    <div class="satellite-card">
+      {% set preview = b.outputs.map_preview or b.outputs.map_png %}
+      <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=preview) }}" alt="Satellite overview of all crashes and hotspots for {{ ds.label }}">
+      <div class="satellite-caption">
+        <div>
+          <h3>Satellite overview</h3>
+          <p>{{ b.metrics.crashes|nice }} crash points · top {{ b.metrics.shown }} hotspots · numbered circles use true radius</p>
+        </div>
+        <a class="btn btn-light btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.map_png) }}" download>Download full PNG</a>
+      </div>
+    </div>
+    <aside class="build-summary">
+      <span class="eyebrow">Build report</span>
+      <h3>{{ s.duration_sec }} s run</h3>
+      <dl class="fact-list">
+        <div><dt>Rows in file</dt><dd>{{ s.rows_in_file|nice }}</dd></div>
+        <div><dt>Missing coordinates</dt><dd>{{ s.missing_coordinate_rows|nice }}</dd></div>
+        <div><dt>Duplicates merged</dt><dd>{{ s.duplicates_merged|nice }}</dd></div>
+        <div><dt>Crashes used</dt><dd>{{ s.crashes_used|nice }}</dd></div>
+        <div><dt>Reliable locations</dt><dd>{{ s.reliable|nice }}</dd></div>
+        <div><dt>Needs checking</dt><dd>{{ s.needs_check|nice }}</dd></div>
+        <div><dt>Hotspots found</dt><dd>{{ s.hotspots_found|nice }}</dd></div>
+        <div><dt>Clustering</dt><dd>{{ s.method }}</dd></div>
+      </dl>
+      {% if s.holdout %}
+      <div class="holdout holdout-compact">
+        <div class="holdout-num">{{ (s.holdout.share * 100)|round|int }}%</div>
+        <div>
+          <strong>{{ s.holdout.hit }} / {{ s.holdout.tested }} later crashes caught</strong>
+          <p>Train/test split at {{ s.holdout.cut_date }}. A sanity check, not a promise.</p>
+        </div>
+      </div>
+      {% endif %}
+      <button class="btn btn-ghost btn-sm btn-block" data-open-rebuild>Rebuild with different settings</button>
+    </aside>
+  </div>
+</section>
+
+<section class="tab-panel" id="tab-gallery" data-panel="gallery" role="tabpanel" hidden>
+  {% if b.outputs.zoom_pngs %}
+  <div class="gallery-grid">
+    {% for h in b.hotspots %}
+    {% set z = (b.outputs.zoom_pngs|selectattr('rank', 'equalto', h.rank)|list|first) %}
+    <article class="hotspot-card">
+      <div class="hotspot-card-media">
+        {% if z %}
+        <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=z.web) }}" alt="Close-up satellite map of hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy">
+        {% endif %}
+        <span class="rank-badge rank-badge-lg">{{ h.rank }}</span>
+      </div>
+      <div class="hotspot-card-body">
+        <div class="hotspot-card-title">
+          <h3>{{ h.main_place }}</h3>
+          <span class="severity-chip">score {{ h.severity }}</span>
+        </div>
+        <p class="hotspot-loc">{{ h.district }}{% if h.police_station and h.police_station != 'Unknown' %} · {{ h.police_station }}{% endif %}</p>
+        <div class="hotspot-card-stats">
+          <div><strong>{{ h.crashes }}</strong><span>crashes</span></div>
+          <div><strong>{{ h.deaths }}</strong><span>deaths</span></div>
+          <div><strong>{{ h.injuries }}</strong><span>injured</span></div>
+          <div><strong>{{ h.radius_m }} m</strong><span>radius</span></div>
+        </div>
+        <div class="hotspot-card-foot">
+          <span>Night share {{ '—' if h.night_share is none else ((h.night_share * 100)|round|int ~ '%') }}</span>
+          <div class="mini-actions">
+            {% if z %}<a href="{{ url_for('serve_output', dataset_id=ds.id, filename=z.png) }}" download title="Download full PNG">PNG</a>{% endif %}
+            <a href="https://www.google.com/maps?q={{ h.lat }},{{ h.lon }}" target="_blank" rel="noopener">Maps ↗</a>
+          </div>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-panel compact">
+    <h3>Close-up images were switched off for this build</h3>
+    <p>Open <strong>Rebuild</strong> and enable “Close-up PNG per hotspot” to generate one image per hotspot.</p>
+    <button class="btn btn-dark btn-sm" data-open-rebuild>Rebuild with close-ups</button>
+  </div>
+  {% endif %}
+</section>
+
+<section class="tab-panel" id="tab-crashes" data-panel="crashes" role="tabpanel" hidden>
+  <div class="table-card">
+    <div class="table-toolbar">
+      <div class="search-box">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m12 12 3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <input type="search" id="crashSearch" placeholder="Search place, district, vehicle…" autocomplete="off">
+      </div>
+      <select id="hotspotFilter" aria-label="Filter by hotspot">
+        <option value="">All crashes</option>
+        {% for h in b.hotspots %}
+        <option value="{{ h.rank }}">Hotspot #{{ h.rank }} — {{ h.main_place|truncate(28, true) }}</option>
+        {% endfor %}
+        <option value="unranked">Not in the top hotspots</option>
+      </select>
+      <select id="reliableFilter" aria-label="Filter by location reliability">
+        <option value="">Any location</option>
+        <option value="1">Reliable only</option>
+        <option value="0">Needs checking only</option>
+      </select>
+      <select id="sortFilter" aria-label="Sort crashes">
+        <option value="date_desc">Newest first</option>
+        <option value="date_asc">Oldest first</option>
+        <option value="deaths_desc">Most deaths</option>
+        <option value="injuries_desc">Most injuries</option>
+        <option value="severity_desc">Highest severity</option>
+      </select>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.events_csv) }}" download>Export CSV</a>
+    </div>
+    <div class="table-scroll">
+      <table class="data-table" id="crashTable">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Place</th>
+            <th>District</th>
+            <th class="num">Deaths</th>
+            <th class="num">Injured</th>
+            <th class="num">Severity</th>
+            <th>Hotspot</th>
+            <th>Vehicle</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td colspan="9" class="table-empty"><span class="spinner"></span> Loading crash log…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-footer">
+      <span id="crashCount">Loading…</span>
+      <div class="pager">
+        <button type="button" id="prevPage" class="page-btn" disabled>← Prev</button>
+        <span id="pageLabel">1 / 1</span>
+        <button type="button" id="nextPage" class="page-btn" disabled>Next →</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="tab-panel" id="tab-trends" data-panel="trends" role="tabpanel" hidden>
+  <div class="trends-grid">
+    <div class="chart-card">
+      <div class="chart-card-head">
+        <div><h3>Monthly crash rhythm</h3><p>Crashes and deaths by month across the rows in this file.</p></div>
+      </div>
+      <div class="chart-wrap chart-wrap-sm"><canvas id="monthlyChart"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-card-head">
+        <div><h3>Time of day</h3><p>{{ b.analytics.unknown_hour }} crashes had no usable time.</p></div>
+      </div>
+      <div class="chart-wrap chart-wrap-sm"><canvas id="hourlyChart"></canvas></div>
+    </div>
+  </div>
+  <div class="rank-lists">
+    <div class="rank-list-card">
+      <h3>Most common vehicles</h3>
+      {% if b.analytics.top_vehicles %}
+      {% set vmax = b.analytics.top_vehicles[0].count %}
+      <ol class="bar-list">
+        {% for row in b.analytics.top_vehicles %}
+        <li><span>{{ row.name|truncate(30, true) }}</span><div class="bar-track"><i style="width:{{ (row.count / vmax * 100)|round }}%"></i></div><strong>{{ row.count }}</strong></li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="muted">No vehicle types recorded.</p>{% endif %}
+    </div>
+    <div class="rank-list-card">
+      <h3>Accident types</h3>
+      {% if b.analytics.top_accident_types %}
+      {% set amax = b.analytics.top_accident_types[0].count %}
+      <ol class="bar-list">
+        {% for row in b.analytics.top_accident_types %}
+        <li><span>{{ row.name|truncate(30, true) }}</span><div class="bar-track bar-track-teal"><i style="width:{{ (row.count / amax * 100)|round }}%"></i></div><strong>{{ row.count }}</strong></li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="muted">No accident types recorded.</p>{% endif %}
+    </div>
+    <div class="rank-list-card">
+      <h3>Districts</h3>
+      {% if b.analytics.top_districts %}
+      {% set dmax = b.analytics.top_districts[0].count %}
+      <ol class="bar-list">
+        {% for row in b.analytics.top_districts %}
+        <li><span>{{ row.name|truncate(30, true) }}</span><div class="bar-track bar-track-gold"><i style="width:{{ (row.count / dmax * 100)|round }}%"></i></div><strong>{{ row.count }}</strong></li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="muted">No districts recorded.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="tab-panel" id="tab-downloads" data-panel="downloads" role="tabpanel" hidden>
+  <div class="downloads-layout">
+    <div class="download-card">
+      <div class="download-head">
+        <div>
+          <span class="eyebrow">Agent outputs</span>
+          <h3>Take the build with you</h3>
+          <p>Same files the Python agent writes, plus a one-click zip.</p>
+        </div>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('download_dataset_zip', dataset_id=ds.id) }}">Download all · ZIP</a>
+      </div>
+      <ul class="download-list">
+        <li>
+          <span class="file-ico">KML</span>
+          <div><strong>Google Earth / My Maps layer</strong><span>Hotspot circles, centres and every crash point</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.kml) }}" download>Download</a>
+        </li>
+        <li>
+          <span class="file-ico">CSV</span>
+          <div><strong>Ranked hotspots</strong><span>Rank, location, crashes, deaths, injuries, severity, radius, night share</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.ranked_csv) }}" download>Download</a>
+        </li>
+        <li>
+          <span class="file-ico">CSV</span>
+          <div><strong>Clean crash log</strong><span>Every crash after cleaning, with its hotspot number</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.events_csv) }}" download>Download</a>
+        </li>
+        <li>
+          <span class="file-ico">HTML</span>
+          <div><strong>Interactive street map</strong><span>The standalone Leaflet map, works without this site</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.streetmap_html) }}" download>Download</a>
+        </li>
+        <li>
+          <span class="file-ico">PNG</span>
+          <div><strong>Satellite overview</strong><span>All crash points and numbered true-radius hotspot circles</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.map_png) }}" download>Download</a>
+        </li>
+        {% for z in b.outputs.zoom_pngs %}
+        <li>
+          <span class="file-ico">PNG</span>
+          <div><strong>Hotspot #{{ z.rank }} close-up</strong><span>Satellite detail around the ranked hotspot</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=z.png) }}" download>Download</a>
+        </li>
+        {% endfor %}
+        <li>
+          <span class="file-ico file-ico-soft">CSV</span>
+          <div><strong>Original uploaded file</strong><span>{{ ds.source_filename }}</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_source', dataset_id=ds.id) }}" download>Download</a>
+        </li>
+      </ul>
+    </div>
+
+    <aside class="settings-card">
+      <div class="download-head">
+        <div>
+          <span class="eyebrow">Build settings</span>
+          <h3>How this run was configured</h3>
+        </div>
+      </div>
+      <dl class="fact-list">
+        <div><dt>Method</dt><dd>{{ cfg.method }} → {{ s.method }}</dd></div>
+        <div><dt>Top hotspots</dt><dd>{{ cfg.top }}</dd></div>
+        <div><dt>Crashes per hotspot</dt><dd>≥ {{ cfg.min_events }}</dd></div>
+        <div><dt>DBSCAN gap</dt><dd>{{ cfg.eps_km }} km</dd></div>
+        <div><dt>Window radius</dt><dd>{{ cfg.window_km }} km</dd></div>
+        <div><dt>Max snap distance</dt><dd>{{ cfg.max_snap_m|int }} m</dd></div>
+        <div><dt>Death weight</dt><dd>×{{ '%g'|format(cfg.death_weight) }}</dd></div>
+        <div><dt>Circle radius</dt><dd>{{ cfg.min_radius|int }}–{{ cfg.max_radius|int }} m</dd></div>
+        <div><dt>Placeholder times</dt><dd>{{ 'ignored' if cfg.ignore_placeholder_times else 'kept' }}</dd></div>
+        <div><dt>Snap to N1</dt><dd>{{ 'on' if cfg.snap_to_n1 else 'off' }}</dd></div>
+      </dl>
+      <button class="btn btn-dark btn-sm btn-block" data-open-rebuild>Adjust &amp; rebuild</button>
+      <div class="danger-zone">
+        <div><strong>Remove this year</strong><span>Deletes the source CSV and every generated file.</span></div>
+        <button class="btn btn-danger btn-sm" data-delete-dataset>Delete</button>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<script id="year-data" type="application/json">{{ b|tojson }}</script>
+<script id="year-config" type="application/json">{{ cfg|tojson }}</script>
+
+{% endif %}
+
+<!-- rebuild dialog -->
+<div class="modal-backdrop" id="rebuildModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rebuildTitle">
+    <div class="modal-head">
+      <div>
+        <span class="eyebrow">Re-run the agent</span>
+        <h2 id="rebuildTitle">Rebuild {{ ds.label }}</h2>
+      </div>
+      <button class="icon-btn" type="button" data-close-rebuild aria-label="Close">✕</button>
+    </div>
+    <form id="rebuildForm" class="modal-body">
+      <div class="form-row form-row-3">
+        <label>Clustering method
+          <select name="method">
+            <option value="auto" {{ 'selected' if cfg.method == 'auto' }}>Auto (recommended)</option>
+            <option value="dbscan" {{ 'selected' if cfg.method == 'dbscan' }}>DBSCAN</option>
+            <option value="windows" {{ 'selected' if cfg.method == 'windows' }}>Sliding window</option>
+          </select>
+        </label>
+        <label>Top hotspots
+          <input type="number" name="top" min="1" max="30" step="1" value="{{ cfg.top or 7 }}">
+        </label>
+        <label>Crashes per hotspot
+          <input type="number" name="min_events" min="1" max="50" step="1" value="{{ cfg.min_events or 2 }}">
+        </label>
+      </div>
+      <div class="form-row form-row-3">
+        <label>DBSCAN gap (km)
+          <input type="number" name="eps_km" min="0.1" max="20" step="0.1" value="{{ cfg.eps_km or 2 }}">
+        </label>
+        <label>Window radius (km)
+          <input type="number" name="window_km" min="0.1" max="20" step="0.1" value="{{ cfg.window_km or 1 }}">
+        </label>
+        <label>Max snap distance (m)
+          <input type="number" name="max_snap_m" min="0" max="20000" step="50" value="{{ cfg.max_snap_m|int if cfg.max_snap_m is defined else 1500 }}">
+        </label>
+      </div>
+      <div class="form-row form-row-3">
+        <label>Death weight
+          <input type="number" name="death_weight" min="0" max="20" step="0.5" value="{{ cfg.death_weight or 3 }}">
+        </label>
+        <label>Smallest circle (m)
+          <input type="number" name="min_radius" min="50" max="10000" step="50" value="{{ cfg.min_radius|int if cfg.min_radius is defined else 500 }}">
+        </label>
+        <label>Largest circle (m)
+          <input type="number" name="max_radius" min="50" max="20000" step="50" value="{{ cfg.max_radius|int if cfg.max_radius is defined else 1000 }}">
+        </label>
+      </div>
+      <div class="check-grid">
+        <label class="check"><input type="checkbox" name="ignore_placeholder_times" {{ 'checked' if cfg.ignore_placeholder_times }}> Ignore 0:00 / 12:00 placeholder times</label>
+        <label class="check"><input type="checkbox" name="snap_to_n1" {{ 'checked' if cfg.snap_to_n1 }}> Snap coordinates to the N1 centreline first</label>
+        <label class="check"><input type="checkbox" name="only_n1" {{ 'checked' if cfg.only_n1 }}> Keep only rows whose road is N1</label>
+        <label class="check"><input type="checkbox" name="no_dedupe" {{ 'checked' if cfg.no_dedupe }}> Do not merge duplicate reports</label>
+        <label class="check"><input type="checkbox" name="satellite" {{ 'checked' if not cfg.no_tiles }}> Use satellite imagery in the PNG maps</label>
+        <label class="check"><input type="checkbox" name="zoom_pngs" {{ 'checked' if not cfg.no_zoom_pngs }}> Draw a close-up PNG for every hotspot</label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-rebuild>Cancel</button>
+        <button type="submit" class="btn btn-primary">Start rebuild</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="buildOverlay" hidden>
+  <div class="build-overlay-card">
+    <span class="spinner spinner-lg"></span>
+    <h2>Rebuilding {{ ds.label }}</h2>
+    <p id="buildOverlayMsg">The agent is reading the CSV and cleaning duplicate reports…</p>
+    <div class="progress-track"><i id="buildOverlayBar" style="width:3%"></i></div>
+    <span class="build-overlay-note">This can take a minute — satellite close-ups are being drawn.</span>
+  </div>
+</div>
+
+{% if b is none %}
+<section class="state-panel">
+  {% if ds.status == 'building' %}
+  <span class="spinner spinner-lg"></span>
+  <h2>Building {{ ds.label }}…</h2>
+  <p>The agent is running. This page will refresh automatically when the maps and tables are ready.</p>
+  <div class="skeleton-line"><i></i></div>
+  {% elif ds.status == 'error' %}
+  <div class="state-icon state-icon-bad">!</div>
+  <h2>This build hit a problem</h2>
+  <p>{{ ds.last_error or 'The build failed for an unknown reason.' }}</p>
+  <div class="empty-actions">
+    <button class="btn btn-primary" data-open-rebuild>Try another build</button>
+    <button class="btn btn-ghost" data-delete-dataset>Delete this dataset</button>
+  </div>
+  {% else %}
+  <div class="state-icon">CSV</div>
+  <h2>This year has no build yet</h2>
+  <p>Run the agent to create the ranked table, satellite maps and KML for {{ ds.label }}.</p>
+  <button class="btn btn-primary" data-open-rebuild>Build now</button>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/year.js') }}"></script>
+<script>
+  N1Year.init({
+    datasetId: {{ ds.id|tojson }},
+    label: {{ ds.label|tojson }},
+    hasBuild: {{ 'true' if b else 'false' }},
+    building: {{ 'true' if ds.status == 'building' else 'false' }},
+    compareUrl: {{ url_for('compare_page', ids=ds.id)|tojson }}
+  });
+</script>
+{% endblock %}

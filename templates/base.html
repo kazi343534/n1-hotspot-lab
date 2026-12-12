@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}N1 Hotspot Lab{% endblock %}</title>
+  <meta name="description" content="Year-by-year crash hotspot maps and rankings for the Dhaka–Chattogram Highway (N1).">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" href="{{ url_for('static', filename='img/favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="N1 Hotspot Lab home">
+      <span class="brand-mark">N1</span>
+      <span class="brand-text">
+        <strong>Hotspot Lab</strong>
+        <small>Dhaka–Chattogram Highway</small>
+      </span>
+    </a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="{{ url_for('index') }}" class="{{ 'is-active' if active == 'overview' }}">Overview</a>
+      <a href="{{ url_for('compare_page') }}" class="{{ 'is-active' if active == 'compare' }}">Compare</a>
+      <a href="{{ url_for('upload_page') }}" class="{{ 'is-active' if active == 'upload' }}">Upload</a>
+    </nav>
+    <div class="nav-actions">
+      <a href="{{ url_for('upload_page') }}" class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0-8L5 5m3-3 3 3M3 10v2.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Add a year
+      </a>
+    </div>
+  </header>
+
+  {% if store_info.enabled and store_info.state in ('restoring', 'saving', 'error', 'read-only') %}
+  <div id="storeBanner" class="store-banner store-{{ store_info.state }}" data-state="{{ store_info.state }}">
+    <span class="store-banner-dot" aria-hidden="true"></span>
+    <span id="storeBannerText">{{ store_info.message }}</span>
+    {% if store_info.state == 'error' and store_info.can_write %}
+    <button type="button" class="store-banner-action" id="storeRetry">Retry save</button>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-brand">
+      <span class="brand-mark brand-mark-sm">N1</span>
+      <span>Hotspot Lab</span>
+    </div>
+    <p>Local crash analytics for the Dhaka–Chattogram Highway. Built on the same dedupe, DBSCAN / sliding-window clustering and severity scoring as the original N1 agent.</p>
+    <div class="footer-meta">
+      <span>OpenStreetMap N1 centreline</span>
+      <span>Esri World Imagery</span>
+      {% if store_info.enabled %}
+      <span>Datasets synced to GitHub · {{ store_info.repo }}</span>
+      {% else %}
+      <span>Runs locally — data stays on this computer</span>
+      {% endif %}
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

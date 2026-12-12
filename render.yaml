@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: n1-hotspot-lab
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 1 --threads 8 --timeout 300 --bind 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.7
+      - key: GITHUB_REPO
+        value: kazi343534/n1-hotspot-lab
+      - key: GITHUB_DATA_TAG
+        value: n1-data
+      - key: N1_GITHUB_RESTORE
+        value: "1"
+      - key: N1_GITHUB_BACKUP
+        value: "1"
+      # Render asks for this when the Blueprint is created. Create a
+      # fine-grained token with Contents: Read and write on the data repo.
+      - key: GITHUB_TOKEN
+        sync: false
