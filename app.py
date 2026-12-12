@@ -1377,6 +1377,7 @@ def initialise() -> None:
         shutil.copytree(legacy_tiles, TILE_CACHE, dirs_exist_ok=True)
 
     if GITHUB.enabled and GITHUB.restore_on_start:
+        GITHUB.restore_ok = False
         log.info("Restoring datasets from GitHub release %s (%s)", GITHUB.tag, GITHUB.repo)
         threading.Thread(target=_restore_from_github, daemon=True, name="github-restore").start()
 

@@ -104,9 +104,10 @@ class GitHubStore:
         self.error: str | None = None
         self.last_sync: str | None = None
         self.asset_count = 0
-        # If the startup restore failed we must not let a later upload replace
-        # the remote index with an incomplete local one.
-        self.restore_ok = not self.enabled
+        # Flipped to False while a startup restore is running (and left False
+        # if it fails) so a later upload cannot replace the remote index with
+        # an incomplete local one.
+        self.restore_ok = True
 
     # ------------------------------------------------------------------ state
     @property
