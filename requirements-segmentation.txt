@@ -1,0 +1,10 @@
+# Optional: satellite land-cover segmentation for hotspot close-ups.
+#
+#   pip install -r requirements-segmentation.txt
+#
+# These packages are heavy (about 500 MB installed plus a ~430 MB model
+# download on first use). The website still builds years without them; the
+# close-up gallery simply shows a "land-cover analysis unavailable" notice.
+torch>=2.4
+transformers>=4.45
+safetensors>=0.4

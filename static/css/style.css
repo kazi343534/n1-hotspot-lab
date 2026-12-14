@@ -826,6 +826,151 @@ p { margin: 0; }
 .mini-actions a { color: var(--accent-dark); font-weight: 600; font-size: 10.5px; }
 .mini-actions a:hover { text-decoration: underline; }
 
+/* --- close-up image switch + satellite land cover ------------------------- */
+.media-switch {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(12, 22, 20, .72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+}
+.media-switch button {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: transparent;
+  color: rgba(255, 255, 255, .82);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.media-switch button:hover { color: #fff; }
+.media-switch button.is-active { background: #fffdf8; color: var(--ink); }
+
+.landcover-panel {
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.landcover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.landcover-head .eyebrow { margin: 0; }
+.landcover-resolution {
+  color: var(--muted);
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.landcover-bar {
+  display: flex;
+  height: 11px;
+  margin-top: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--paper-deep);
+  box-shadow: inset 0 0 0 1px rgba(18, 33, 30, .06);
+}
+.landcover-bar i { display: block; height: 100%; min-width: 1px; }
+.landcover-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 12px;
+  margin-top: 8px;
+}
+.landcover-legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+.landcover-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.landcover-legend strong {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.landcover-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+.landcover-facts strong { color: var(--ink); font-weight: 600; }
+.landcover-actions { margin-top: 9px; }
+
+.seg-status-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border: 1px solid #ecd9b7;
+  border-radius: var(--radius-sm);
+  background: var(--gold-soft);
+  font-size: 11.5px;
+}
+.seg-status-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(217, 164, 65, .2);
+  color: #7b5a16;
+  font: 700 10px/1 var(--font-sans);
+  letter-spacing: .05em;
+}
+.seg-status-card div { flex: 1; min-width: 0; }
+.seg-status-card strong { display: block; font-size: 12.5px; margin-bottom: 2px; }
+.seg-status-card p { color: #6b521d; font-size: 11px; }
+.seg-status-card .btn { flex-shrink: 0; }
+
+.landcover-chart-card {
+  margin-top: 18px;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.landcover-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 12px;
+}
+.landcover-chart-head h3 { font: 600 22px/1.15 var(--font-serif); margin-top: 4px; }
+.landcover-chart-head p { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.landcover-chart-card > img { width: 100%; height: auto; border-radius: 10px; }
+.landcover-caveat { margin-top: 10px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+
 /* ========================================================================== tables */
 .table-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm); overflow: hidden; }
 .table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 13px 14px; border-bottom: 1px solid var(--line); }
@@ -938,6 +1083,22 @@ p { margin: 0; }
 .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 18px; margin: 4px 0 2px; }
 .check { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 8px !important; font-size: 11px !important; font-weight: 500 !important; text-transform: none !important; letter-spacing: 0 !important; color: var(--ink-soft) !important; line-height: 1.4; }
 .check input { accent-color: var(--accent); margin-top: 1px; flex-shrink: 0; }
+/* The modal's generic input styling gives every input width:100% and 36px
+   padding.  A checkbox must stay a checkbox, or its label is squeezed to a
+   one-character column. */
+.modal .check input[type="checkbox"] {
+  width: 14px;
+  min-width: 14px;
+  min-height: 0;
+  height: 14px;
+  margin: 1px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  flex: 0 0 auto;
+}
 .check-inline { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink-soft); cursor: pointer; }
 .check-inline input { accent-color: var(--accent); }
 

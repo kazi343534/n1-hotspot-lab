@@ -6,6 +6,12 @@ the same cleaning, dedupe, clustering, ranking, map and KML pipeline as
 `n1_hotspots_v2.py`. Every year is kept in one searchable archive with a
 year-by-year comparison view.
 
+Each hotspot close-up can also get a **satellite land-cover analysis**: a
+pretrained OpenEarthMap segmentation model colours the clean Esri crop and
+reports the share of road, building, water, tree, grass, bare land, cropland
+and other paved surface, plus a 10 m roadside metric. It is optional — the
+website works without the heavy libraries and says so in the gallery.
+
 It can run entirely on your computer, or online on Render with every dataset
 stored in a GitHub Release. There is no database server and no hidden cloud
 storage — when GitHub storage is enabled, the data lives in your own repository.
@@ -42,6 +48,17 @@ python3 -m venv .venv
 ./.venv/bin/python3 app.py
 ```
 
+The satellite land-cover step needs three extra packages and a one-time model
+download (about 430 MB). This is optional:
+
+```bash
+./.venv/bin/python3 -m pip install -r requirements-segmentation.txt
+```
+
+On Apple Silicon the model runs on the Metal GPU (MPS); otherwise it uses the
+CPU. A build checks the imports first, so a missing package never breaks the
+rest of the site.
+
 The local site is seeded with five years: **2015**, **2016**, **2017**,
 **2018** and **2019**. They are marked “Sample” and can be deleted like any
 other dataset.
@@ -63,6 +80,9 @@ Render service can lose its disk without losing your years.
 2. **Create the Render service.** In Render: *New* → *Blueprint* → connect this
    repository. Render reads `render.yaml`. When prompted, paste the token into
    `GITHUB_TOKEN`. Keep the free plan.
+   - The blueprint installs `requirements.txt` only. Satellite land-cover
+     analysis stays off there unless you also install
+     `requirements-segmentation.txt` (see the note below).
 3. **Wait for the first deploy.** On first boot the app downloads the
    `n1-data` release (about 250 MB for the five seeded years) and shows a
    “Restoring datasets from GitHub” banner. The page reloads when it is ready.
@@ -74,6 +94,19 @@ Render’s free service sleeps after 15 minutes without traffic. The next visit
 takes about a minute to wake up, plus the time needed to restore the release.
 If you use this regularly, the $7/month Starter instance with 2 GB RAM is much
 faster and can render large years more comfortably.
+
+**Satellite land-cover analysis on Render:** PyTorch and the ~430 MB model do
+not fit comfortably in the free plan’s 512 MB RAM. To run it online, add the
+optional packages to the build command and use at least a 2 GB instance:
+
+```yaml
+buildCommand: pip install -r requirements.txt -r requirements-segmentation.txt
+```
+
+Then set `N1_SEGMENTATION_DEVICE=cpu` if the instance has no GPU. The first
+build downloads the model; later builds reuse it until the service restarts.
+When the packages are absent the site still builds and shows the land-cover
+status card instead of failing.
 
 The repository and the data release are **public**, as requested. Every CSV,
 map and crash record is visible to anyone who finds them.
@@ -165,6 +198,7 @@ The defaults mirror `n1_hotspots_v2.py`:
 | maximum snap distance | 1500 m |
 | circle radius | 500–1000 m, scaled by severity |
 | satellite PNGs, close-up PNGs | on |
+| satellite land-cover analysis | on (skipped with a notice if the optional packages are missing) |
 
 The advanced panel also exposes the auto-method decision, death weight, circle
 sizes, placeholder-time handling, an `only_n1` road filter, duplicate merging,
@@ -184,7 +218,9 @@ Each ready dataset has six views:
 - **Satellite map** — the overview PNG plus the build report (rows, duplicates,
   reliable points, method, hold-out score).
 - **Hotspot close-ups** — one satellite image per ranked hotspot, with a
-  full-size PNG download.
+  full-size PNG download. When land-cover analysis is on, a **Close-up / Land
+  cover** switch shows the model overlay, class shares, roadside metrics and
+  its own PNG, JPEG and CSV downloads.
 - **Crash log** — searchable, sortable, filterable by hotspot and by location
   reliability; exportable as CSV.
 - **Trends** — monthly crashes/deaths, 24-hour profile, vehicles, accident
@@ -194,6 +230,46 @@ Each ready dataset has six views:
 
 **Rebuild** re-runs the agent on the same source with new settings. **Delete**
 removes the source and every generated file.
+
+### Satellite land cover
+
+The segmentation step is the model part of `Accident_Hotspot_Colab.ipynb`.
+For every hotspot it takes the **clean satellite crop** (before any pins,
+circles or scale bar are drawn) and labels each pixel with a pretrained
+OpenEarthMap model, by default `Firework2026/mask2former-satellite`. The crop is
+inference-capped at 1024 px and processed in 512 px tiles.
+
+The gallery shows the coloured overlay and nine shares: road, building, water,
+tree, grass/rangeland, bare land, cropland, paved/other developed and
+other/background. The same panel reports:
+
+- the share of road pixels within 10 m of water,
+- the share of road pixels within 10 m of buildings,
+- the number of water bodies of at least 100 m² and the largest one,
+- road area in m² and the crop resolution in m/px.
+
+These are **land-cover** measurements from a model trained on other regions,
+not road-engineering facts. Check the overlay before treating a share as a
+cause; U-turns and foot overbridges are not detected. The labels are inferred
+from the checkpoint's generic `LABEL_0…7` names using the OpenEarthMap order
+documented in the notebook.
+
+The model is loaded once per build (cached weights, about 4 s/tile on an M1 GPU
+and slower on CPU). Tune it with:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `N1_SEGMENTATION_MODEL` | `Firework2026/mask2former-satellite` | preferred Hugging Face repo; comma-separated fallbacks allowed |
+| `N1_SEGMENTATION_DEVICE` | `auto` | `auto`, `cpu`, `mps` or `cuda` |
+| `N1_SEGMENTATION_MAX_SIDE` | `1024` | longest side fed to the model |
+| `N1_SEGMENTATION_TILE` | `512` | inference tile size |
+| `N1_SEGMENTATION_THREADS` | up to 4 | CPU threads |
+| `N1_SEGMENTATION_ALPHA` | `0.5` | overlay opacity |
+
+If `torch` / `transformers` are missing or the model cannot be downloaded, the
+build still succeeds and the gallery shows an explanatory status card with a
+**Rebuild with land cover** button. The checkbox is available on the upload form
+and in the rebuild dialog; turn it off for a faster build.
 
 ### Compare
 
@@ -224,11 +300,20 @@ n1_hotspots_ranked.csv
 n1_events_clean.csv
 n1_hotspot_map.png
 n1_hotspot_1.png … n1_hotspot_N.png   (if close-ups are on)
+n1_hotspot_1_satellite.jpg …          clean satellite crop used by the model
+n1_hotspot_1_segmentation.png …       coloured land-cover overlay
+n1_landcover_summary.csv              per-hotspot class shares and metrics
+n1_landcover_chart.png                stacked-bar chart of all hotspots
 n1_hotspot_streetmap.html
 n1_hotspots.kml
 web/                                   website previews (JPEG/thumbnails)
 build.json                             full JSON result stored by the site
 ```
+
+The build JSON includes an `outputs.segmentation` block with the model name,
+device, status and every hotspot's shares and roadside values. Each hotspot in
+`build.hotspots` also carries a `landcover` copy, which is what the year page
+renders.
 
 The engine’s ranked CSV, clean-events CSV, KML and no-tile overview PNG are
 byte-for-byte identical to `n1_hotspots_v2.py` on the tested years; the
@@ -242,6 +327,7 @@ standalone street-map HTML matches as well.
 n1_hotspot_web/
 ├── app.py               Flask app: store, jobs, upload, pages, APIs
 ├── hotspot_engine.py    refactored build_hotspots() — clustering, maps, KML
+├── satellite_segmentation.py  optional OpenEarthMap land-cover model + CLI
 ├── github_store.py      restore/save dataset zips in a GitHub Release
 ├── wsgi.py              production entry point for Gunicorn / Render
 ├── render.yaml          free Render web service blueprint
@@ -282,7 +368,18 @@ print(result["summary"])
 ```
 
 `build_hotspots` accepts a `BuildConfig` or a plain dict. A `progress`
-callback receives `(percent, message)` for the web job queue.
+callback receives `(percent, message)` for the web job queue. Set
+`BuildConfig(segment_closeups=True)` to run the optional land-cover model.
+
+The segmentation module also has a small command line for checking an install
+or testing one image:
+
+```bash
+python3 satellite_segmentation.py status
+python3 satellite_segmentation.py segment \
+  --image data/datasets/<id>/outputs/n1_hotspot_1_satellite.jpg \
+  --width-m 5000 --rank 1 --name "Hotspot #1" --out /tmp/segtest
+```
 
 ---
 
@@ -298,8 +395,9 @@ callback receives `(percent, message)` for the web job queue.
   dataset again. If the service restarts before it succeeds, the last saved
   release is restored and the unfinished change is lost.
 - **One build at a time.** Jobs run in a single background worker. A full year
-  with seven close-ups is typically 8–15 seconds locally; on Render’s free
-  0.1-CPU instance expect minutes, plus the GitHub upload.
+  with seven close-ups is typically 8–15 seconds locally; land-cover analysis
+  adds 10–60 seconds per hotspot (MPS GPU or CPU). On Render’s free 0.1-CPU
+  instance expect minutes, plus the GitHub upload.
 - **Upload limit** is 40 MB per request. The CSV is stored under
   `data/datasets/<id>/source.csv`.
 - **Port already in use:** `./run.sh --port 5006`.

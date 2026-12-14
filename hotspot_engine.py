@@ -62,6 +62,7 @@ class BuildConfig:
     max_radius: float = 1000.0
     no_tiles: bool = False
     no_zoom_pngs: bool = False
+    segment_closeups: bool = True
     ignore_placeholder_times: bool = False
     snap_to_n1: bool = False
     tile_url: str = ESRI_IMAGERY
@@ -374,19 +375,48 @@ def _nice_km(width_km):
     return min([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100], key=lambda v: abs(v - width_km / 5))
 
 
+def _crop_basemap(bm, x0, y0, x1, y1):
+    """Crop a basemap array to the exact Web-Mercator bounds the map shows."""
+    if bm is None:
+        return None
+    array, (mx0, mx1, my0, my1) = bm
+    height, width = array.shape[:2]
+    if width < 2 or height < 2 or mx1 <= mx0 or my1 <= my0:
+        return None
+    px0 = max(0, min(width - 1, round((x0 - mx0) / (mx1 - mx0) * width)))
+    px1 = max(px0 + 1, min(width, round((x1 - mx0) / (mx1 - mx0) * width)))
+    py0 = max(0, min(height - 1, round((my1 - y1) / (my1 - my0) * height)))
+    py1 = max(py0 + 1, min(height, round((my1 - y0) / (my1 - my0) * height)))
+    if px1 - px0 < 2 or py1 - py0 < 2:
+        return None
+    return Image.fromarray(array[py0:py1, px0:px1].copy())
+
+
 class _Renderer:
     def __init__(self, ev: pd.DataFrame, H: pd.DataFrame, tiles: _Tiles):
         self.ev = ev
         self.H = H
         self.tiles = tiles
 
-    def render(self, path, lon_min, lat_min, lon_max, lat_max, title, max_side, marker, label_offset):
+    def render(self, path, lon_min, lat_min, lon_max, lat_max, title, max_side, marker,
+               label_offset, clean_path=None):
         lat0 = (lat_min + lat_max) / 2
         kx = 1 / math.cos(math.radians(lat0))
         x0, x1 = float(_merc_x(lon_min)), float(_merc_x(lon_max))
         y0, y1 = float(_merc_y(lat_min)), float(_merc_y(lat_max))
         z = _pick_zoom(lon_min, lat_min, lon_max, lat_max, max_side)
         bm = self.tiles.basemap(lon_min, lat_min, lon_max, lat_max, z)
+        clean_saved = False
+        if clean_path and bm is not None:
+            # The segmentation model must see the imagery, not the crash pins,
+            # radius circles and scale bar drawn on the downloadable close-up.
+            clean = _crop_basemap(bm, x0, y0, x1, y1)
+            if clean is not None:
+                if str(clean_path).lower().endswith((".jpg", ".jpeg")):
+                    clean.save(clean_path, "JPEG", quality=92, optimize=True)
+                else:
+                    clean.save(clean_path, "PNG", optimize=True)
+                clean_saved = True
         fig_w = 11.0
         fig_h = min(16.0, max(5.0, fig_w * (y1 - y0) / (x1 - x0) + 0.7))
         fig, ax = plt.subplots(figsize=(fig_w, fig_h))
@@ -445,6 +475,7 @@ class _Renderer:
             ax.set_title(title, fontsize=12, loc="left")
             fig.tight_layout()
             fig.savefig(path, dpi=200)
+            return clean_saved
         finally:
             plt.close(fig)
 
@@ -793,6 +824,7 @@ def build_hotspots(
             max_side=10, marker=9, label_offset=(15, 15),
         )
 
+    closeups: list[dict] = []
     if not cfg.no_zoom_pngs:
         total = max(len(H), 1)
         for i, (_, h) in enumerate(H.iterrows()):
@@ -800,13 +832,31 @@ def build_hotspots(
             half = max(2000.0, 2.5 * h.radius_m)
             dlat = half / 110540.0
             dlon = half / (111320.0 * math.cos(math.radians(h.lat)))
-            title = (f"Hotspot #{int(h['rank'])}: {str(h.main_place)[:50]}   |   {int(h.crashes)} crashes, "
+            rank = int(h["rank"])
+            title = (f"Hotspot #{rank}: {str(h.main_place)[:50]}   |   {int(h.crashes)} crashes, "
                      f"{int(h.deaths)} deaths, {int(h.injuries)} injured   |   circle radius {int(h.radius_m)} m")
-            renderer.render(
-                here(f"n1_hotspot_{int(h['rank'])}.png"),
+            clean_name = f"n1_hotspot_{rank}_satellite.jpg"
+            clean_saved = renderer.render(
+                here(f"n1_hotspot_{rank}.png"),
                 h.lon - dlon, h.lat - dlat, h.lon + dlon, h.lat + dlat,
                 title, max_side=6, marker=55, label_offset=(22, 22),
+                clean_path=here(clean_name),
             )
+            if clean_saved:
+                closeups.append({
+                    "rank": rank,
+                    "hotspot": h.main_place,
+                    "main_place": h.main_place,
+                    "district": h.district,
+                    "crashes": int(h.crashes),
+                    "deaths": int(h.deaths),
+                    "injuries": int(h.injuries),
+                    "lat": float(h.lat),
+                    "lon": float(h.lon),
+                    "radius_m": int(h.radius_m),
+                    "clean_path": here(clean_name),
+                    "width_m": 2.0 * half,
+                })
 
     # ---------------------------------------------------------------- interactive HTML
     report(84, "Building the interactive street map")
@@ -947,6 +997,44 @@ d.innerHTML='<b>N1 crash hotspots</b> ('+P.length+' crashes)<br><span style="col
     report(94, "Preparing web previews")
     previews = _make_previews(out_dir, H)
 
+    # ------------------------------------------------------ land-cover segmentation
+    segmentation = {"status": "off", "error": None, "rows": []}
+    if cfg.segment_closeups:
+        if cfg.no_tiles:
+            segmentation = {
+                "status": "no_satellite",
+                "error": "Land-cover segmentation needs the satellite basemap. This build used a plain background.",
+                "rows": [],
+            }
+        elif cfg.no_zoom_pngs:
+            segmentation = {
+                "status": "no_closeups",
+                "error": "Close-up PNGs were switched off, so there was nothing to segment.",
+                "rows": [],
+            }
+        elif not closeups:
+            segmentation = {
+                "status": "no_satellite",
+                "error": "No clean satellite crop could be downloaded for these hotspots.",
+                "rows": [],
+            }
+        else:
+            report(95, "Running satellite land-cover segmentation")
+            try:
+                from satellite_segmentation import segment_closeups
+                segmentation = segment_closeups(closeups, out_dir, progress=report)
+            except Exception as exc:
+                log.exception("Satellite segmentation could not run")
+                segmentation = {
+                    "status": "unavailable",
+                    "error": f"Satellite segmentation could not run: {exc}",
+                    "rows": [],
+                }
+        if segmentation.get("status") in ("ok", "partial"):
+            by_rank = {int(row["rank"]): row for row in segmentation.get("rows", [])}
+            for h in hotspots:
+                h["landcover"] = by_rank.get(int(h["rank"]))
+
     outputs = {
         "map_png": "n1_hotspot_map.png",
         "streetmap_html": "n1_hotspot_streetmap.html",
@@ -956,6 +1044,7 @@ d.innerHTML='<b>N1 crash hotspots</b> ('+P.length+' crashes)<br><span style="col
         "map_preview": previews.get("map_preview"),
         "thumb": previews.get("thumb"),
         "zoom_pngs": previews.get("zoom_web", []),
+        "segmentation": segmentation,
     }
 
     summary = {

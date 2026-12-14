@@ -74,6 +74,20 @@ app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 app.jinja_env.filters["nice"] = lambda n: f"{int(n):,}" if n is not None else "—"
 
+
+def _pct_filter(value) -> str:
+    """One decimal, but say '<0.1' instead of rounding a real share to zero."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if 0 < number < 0.1:
+        return "<0.1"
+    return f"{number:.1f}"
+
+
+app.jinja_env.filters["pct"] = _pct_filter
+
 STORE_LOCK = threading.RLock()
 JOBS_LOCK = threading.RLock()
 EVENTS_LOCK = threading.RLock()
@@ -238,7 +252,10 @@ def backup_index_to_github() -> bool:
 
 
 # =========================================================================== config
-BOOL_FIELDS = {"only_n1", "no_dedupe", "no_tiles", "no_zoom_pngs", "ignore_placeholder_times", "snap_to_n1"}
+BOOL_FIELDS = {
+    "only_n1", "no_dedupe", "no_tiles", "no_zoom_pngs", "segment_closeups",
+    "ignore_placeholder_times", "snap_to_n1",
+}
 INT_FIELDS = {"min_events", "top"}
 FLOAT_FIELDS = {"eps_km", "max_snap_m", "death_weight", "window_km", "min_radius", "max_radius"}
 
@@ -287,6 +304,7 @@ def config_from_upload_form(form) -> dict:
         "snap_to_n1": form.get("snap_to_n1", ""),
         "no_tiles": "" if truthy(form.get("satellite", "")) else "on",
         "no_zoom_pngs": "" if truthy(form.get("zoom_pngs", "")) else "on",
+        "segment_closeups": form.get("segmentation", ""),
     }
     return coerce_config(values)
 

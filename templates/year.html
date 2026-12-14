@@ -2,6 +2,8 @@
 {% set b = ds.build %}
 {% set cfg = ds.config or {} %}
 {% set s = b.summary if b else none %}
+{% set seg = b.outputs.get('segmentation') if b else none %}
+{% set seg_ok = seg and seg.status in ('ok', 'partial') %}
 {% block title %}{{ ds.label }} hotspots — N1 Hotspot Lab{% endblock %}
 
 {% block content %}
@@ -178,13 +180,44 @@
 
 <section class="tab-panel" id="tab-gallery" data-panel="gallery" role="tabpanel" hidden>
   {% if b.outputs.zoom_pngs %}
+  {% if not seg_ok %}
+  <div class="seg-status-card">
+    <span class="seg-status-mark">LC</span>
+    <div>
+      <strong>Land-cover analysis is not in this build</strong>
+      <p>
+        {% if not seg %}
+        This build was made before satellite segmentation was added. Rebuild the year to analyse every close-up.
+        {% elif seg.error %}
+        {{ seg.error }}
+        {% elif seg.status == 'off' %}
+        Land-cover segmentation was switched off for this build. Rebuild and enable it to see class shares and roadside results.
+        {% else %}
+        No land-cover results were stored for this build.
+        {% endif %}
+      </p>
+    </div>
+    <button class="btn btn-dark btn-sm" data-open-rebuild>Rebuild with land cover</button>
+  </div>
+  {% endif %}
+
   <div class="gallery-grid">
     {% for h in b.hotspots %}
     {% set z = (b.outputs.zoom_pngs|selectattr('rank', 'equalto', h.rank)|list|first) %}
+    {% set lc = h.get('landcover') %}
     <article class="hotspot-card">
       <div class="hotspot-card-media">
+        {% if lc and lc.overlay_web %}
+        <div class="media-switch" role="group" aria-label="Choose the close-up image">
+          <button type="button" class="is-active" data-media-view="photo" aria-pressed="true">Close-up</button>
+          <button type="button" data-media-view="seg" aria-pressed="false">Land cover</button>
+        </div>
+        {% endif %}
         {% if z %}
-        <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=z.web) }}" alt="Close-up satellite map of hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy">
+        <img data-media-photo src="{{ url_for('serve_output', dataset_id=ds.id, filename=z.web) }}" alt="Close-up satellite map of hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy">
+        {% endif %}
+        {% if lc and lc.overlay_web %}
+        <img data-media-seg src="{{ url_for('serve_output', dataset_id=ds.id, filename=lc.overlay_web) }}" alt="Satellite land-cover segmentation overlay for hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy" hidden>
         {% endif %}
         <span class="rank-badge rank-badge-lg">{{ h.rank }}</span>
       </div>
@@ -207,10 +240,58 @@
             <a href="https://www.google.com/maps?q={{ h.lat }},{{ h.lon }}" target="_blank" rel="noopener">Maps ↗</a>
           </div>
         </div>
+
+        {% if lc %}
+        <div class="landcover-panel">
+          <div class="landcover-head">
+            <span class="eyebrow">Satellite land cover</span>
+            <span class="landcover-resolution">{{ '%.1f'|format(lc.m_per_px) }} m/px · {{ (seg.model or '').split('/')[-1] if seg and seg.model else 'OpenEarthMap model' }}</span>
+          </div>
+          <div class="landcover-bar" role="img" aria-label="Land-cover composition around {{ h.main_place }}">
+            {% for share in lc.shares %}{% if share.pct > 0 %}<i style="width:{{ share.pct }}%;background:{{ share.color }}" title="{{ share.label }}: {{ '%.1f'|format(share.pct) }}%"></i>{% endif %}{% endfor %}
+          </div>
+          <div class="landcover-legend">
+            {% for share in lc.shares %}
+            {% if share.pct >= 1 or share.key in ('road', 'water') %}
+            <span><i style="background:{{ share.color }}"></i>{{ share.label }} <strong>{{ share.pct|pct }}%</strong></span>
+            {% endif %}
+            {% endfor %}
+          </div>
+          <div class="landcover-facts">
+            <span><strong>{{ lc.road_near_water_pct|pct }}%</strong> of road within {{ lc.near_m|int }} m of water</span>
+            <span><strong>{{ lc.road_near_building_pct|pct }}%</strong> of road near buildings</span>
+            <span><strong>{{ lc.water_bodies_over_100m2 }}</strong> water bodies ≥ 100 m²</span>
+            {% if lc.largest_water_body_ha > 0 %}<span>Largest water <strong>{{ '%.2f'|format(lc.largest_water_body_ha) }} ha</strong></span>{% endif %}
+          </div>
+          <div class="mini-actions landcover-actions">
+            <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=lc.overlay_png) }}" download>Overlay PNG</a>
+            <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=lc.satellite_web) }}" download>Satellite JPG</a>
+            <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.summary_csv) }}" download>Results CSV</a>
+          </div>
+        </div>
+        {% endif %}
       </div>
     </article>
     {% endfor %}
   </div>
+
+  {% if seg_ok and seg.chart_web %}
+  <div class="landcover-chart-card">
+    <div class="landcover-chart-head">
+      <div>
+        <span class="eyebrow">Satellite land cover</span>
+        <h3>What surrounds the ranked hotspots</h3>
+        <p>Nine OpenEarthMap classes from {{ (seg.model or 'the segmentation model').split('/')[-1] }}{% if seg.device %} · ran on {{ seg.device }}{% endif %}. Roadside buffers use the model’s {{ seg.near_m|int }} m scale.</p>
+      </div>
+      <div class="mini-actions">
+        <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.summary_csv) }}" download>Results CSV</a>
+        <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.chart_png) }}" download>Chart PNG</a>
+      </div>
+    </div>
+    <img src="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.chart_web) }}" alt="Stacked bar chart of land-cover percentages around each hotspot" loading="lazy">
+    <p class="landcover-caveat">The model was trained on other regions and labels land cover, not road geometry. Check the overlay before treating a share as a cause. OpenStreetMap foot overbridges and U-turns are not counted here.</p>
+  </div>
+  {% endif %}
   {% else %}
   <div class="empty-panel compact">
     <h3>Close-up images were switched off for this build</h3>
@@ -358,6 +439,20 @@
           <div><strong>Clean crash log</strong><span>Every crash after cleaning, with its hotspot number</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.events_csv) }}" download>Download</a>
         </li>
+        {% if seg_ok %}
+        <li>
+          <span class="file-ico">CSV</span>
+          <div><strong>Land-cover results</strong><span>Nine class shares plus 10 m roadside and water-body metrics for every hotspot</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.summary_csv) }}" download>Download</a>
+        </li>
+        {% if seg.chart_png %}
+        <li>
+          <span class="file-ico">PNG</span>
+          <div><strong>Land-cover chart</strong><span>Stacked class shares for the ranked hotspots</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.chart_png) }}" download>Download</a>
+        </li>
+        {% endif %}
+        {% endif %}
         <li>
           <span class="file-ico">HTML</span>
           <div><strong>Interactive street map</strong><span>The standalone Leaflet map, works without this site</span></div>
@@ -369,11 +464,20 @@
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.map_png) }}" download>Download</a>
         </li>
         {% for z in b.outputs.zoom_pngs %}
+        {% set zh = (b.hotspots|selectattr('rank', 'equalto', z.rank)|list|first) %}
+        {% set zlc = zh.get('landcover') if zh else none %}
         <li>
           <span class="file-ico">PNG</span>
           <div><strong>Hotspot #{{ z.rank }} close-up</strong><span>Satellite detail around the ranked hotspot</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=z.png) }}" download>Download</a>
         </li>
+        {% if zlc %}
+        <li>
+          <span class="file-ico">PNG</span>
+          <div><strong>Hotspot #{{ z.rank }} land-cover overlay</strong><span>Satellite crop coloured by road, building, water, tree and crop classes</span></div>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=zlc.overlay_png) }}" download>Download</a>
+        </li>
+        {% endif %}
         {% endfor %}
         <li>
           <span class="file-ico file-ico-soft">CSV</span>
@@ -401,6 +505,7 @@
         <div><dt>Circle radius</dt><dd>{{ cfg.min_radius|int }}–{{ cfg.max_radius|int }} m</dd></div>
         <div><dt>Placeholder times</dt><dd>{{ 'ignored' if cfg.ignore_placeholder_times else 'kept' }}</dd></div>
         <div><dt>Snap to N1</dt><dd>{{ 'on' if cfg.snap_to_n1 else 'off' }}</dd></div>
+        <div><dt>Land-cover analysis</dt><dd>{{ 'on' if cfg.segment_closeups else ('off' if cfg.segment_closeups is defined else 'not in this build') }}</dd></div>
       </dl>
       <button class="btn btn-dark btn-sm btn-block" data-open-rebuild>Adjust &amp; rebuild</button>
       <div class="danger-zone">
@@ -471,6 +576,7 @@
         <label class="check"><input type="checkbox" name="no_dedupe" {{ 'checked' if cfg.no_dedupe }}> Do not merge duplicate reports</label>
         <label class="check"><input type="checkbox" name="satellite" {{ 'checked' if not cfg.no_tiles }}> Use satellite imagery in the PNG maps</label>
         <label class="check"><input type="checkbox" name="zoom_pngs" {{ 'checked' if not cfg.no_zoom_pngs }}> Draw a close-up PNG for every hotspot</label>
+        <label class="check"><input type="checkbox" name="segmentation" {{ 'checked' if cfg.get('segment_closeups', true) }}> Add satellite land-cover analysis to each close-up</label>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" data-close-rebuild>Cancel</button>
@@ -486,7 +592,7 @@
     <h2>Rebuilding {{ ds.label }}</h2>
     <p id="buildOverlayMsg">The agent is reading the CSV and cleaning duplicate reports…</p>
     <div class="progress-track"><i id="buildOverlayBar" style="width:3%"></i></div>
-    <span class="build-overlay-note">This can take a minute — satellite close-ups are being drawn.</span>
+    <span class="build-overlay-note">This can take a few minutes — satellite close-ups and land-cover analysis are being drawn.</span>
   </div>
 </div>
 

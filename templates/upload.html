@@ -71,6 +71,14 @@
             <small>Adds the “Hotspot close-ups” gallery. Turn off for a faster, lighter build.</small>
           </span>
         </label>
+        <label class="option-row">
+          <input type="checkbox" name="segmentation" checked>
+          <span class="toggle-ui" aria-hidden="true"></span>
+          <span class="option-copy">
+            <strong>Add satellite land-cover analysis to each close-up</strong>
+            <small>Runs the pretrained OpenEarthMap model on the clean satellite crop. First use downloads about 430 MB; adds 10–60 seconds per hotspot.</small>
+          </span>
+        </label>
       </div>
 
       <details class="advanced">
@@ -125,7 +133,7 @@
       </details>
 
       <div class="upload-submit">
-        <p>Builds run one after another on this computer. A year with close-ups usually takes 10–40 seconds.</p>
+        <p>Builds run one after another. Close-ups take 10–40 seconds; land-cover analysis adds time for each hotspot.</p>
         <button type="submit" class="btn btn-primary" id="buildBtn">
           Build hotspots
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9m0 0L8.5 4.5M12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>

@@ -24,6 +24,7 @@
     initCrashes();
     initRebuild();
     initDelete();
+    initMediaSwitches();
 
     if (opts.building) {
       var attempts = 0;
@@ -39,6 +40,29 @@
         if (attempts > 200) clearInterval(timer);
       }, 2500);
     }
+  }
+
+  /* --------------------------------------------------------- image switches */
+  function initMediaSwitches() {
+    document.querySelectorAll('.media-switch').forEach(function (sw) {
+      var media = sw.closest('.hotspot-card-media');
+      if (!media) return;
+      var photo = media.querySelector('[data-media-photo]');
+      var segmentation = media.querySelector('[data-media-seg]');
+      if (!photo || !segmentation) return;
+      sw.querySelectorAll('button').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var showSegmentation = button.getAttribute('data-media-view') === 'seg';
+          photo.hidden = showSegmentation;
+          segmentation.hidden = !showSegmentation;
+          sw.querySelectorAll('button').forEach(function (other) {
+            var active = other === button;
+            other.classList.toggle('is-active', active);
+            other.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+        });
+      });
+    });
   }
 
   /* ------------------------------------------------------------------ tabs */
@@ -320,7 +344,8 @@
         only_n1: fd.has('only_n1'),
         no_dedupe: fd.has('no_dedupe'),
         no_tiles: !fd.has('satellite'),
-        no_zoom_pngs: !fd.has('zoom_pngs')
+        no_zoom_pngs: !fd.has('zoom_pngs'),
+        segment_closeups: fd.has('segmentation')
       };
 
       var submit = form.querySelector('button[type="submit"]');
