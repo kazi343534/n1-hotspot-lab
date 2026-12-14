@@ -26,10 +26,10 @@ or included in logs.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -187,6 +187,11 @@ class GitHubStore:
         message = ""
         if isinstance(body, dict):
             message = str(body.get("message") or "")
+        if status == 403 and "rate limit" in message.lower():
+            return StoreError(
+                "GitHub's anonymous API rate limit has been reached. "
+                "Add a GITHUB_TOKEN secret so the app can read and write reliably."
+            )
         if status in (401, 403):
             return StoreError(
                 f"GitHub rejected the credentials while trying to {action}. "
@@ -245,6 +250,31 @@ class GitHubStore:
             raise self._api_error(status, body if isinstance(body, dict) else None, "list stored datasets")
         self.asset_count = len(body)
         return body
+
+    def _scrape_assets(self) -> list[dict]:
+        """List release assets from GitHub's public HTML, without the API.
+
+        Anonymous API calls are limited to 60 per hour.  A public repository's
+        release page exposes the same asset links, so a read-only deployment
+        can still restore itself if that limit is exhausted or no token is set.
+        """
+        url = f"https://github.com/{self.repo}/releases/expanded_assets/{urllib.parse.quote(self.tag)}"
+        status, body, _ = self._request("GET", url, auth=False, timeout=60)
+        if status == 404:
+            return []
+        if status != 200:
+            raise StoreError(f"GitHub release page returned HTTP {status}.")
+        html = body.decode("utf-8", "replace")
+        assets: dict[str, dict] = {}
+        pattern = re.compile(r'href="([^"]+/releases/download/[^"]+/([^"/?]+))"')
+        for match in pattern.finditer(html):
+            href = match.group(1).replace("&amp;", "&")
+            if href.startswith("/"):
+                href = "https://github.com" + href
+            name = urllib.parse.unquote(match.group(2))
+            assets[name] = {"name": name, "browser_download_url": href, "created_at": ""}
+        self.asset_count = len(assets)
+        return list(assets.values())
 
     def _find_asset(self, assets: list[dict], name: str) -> dict | None:
         return next((a for a in assets if a.get("name") == name), None)
@@ -429,12 +459,39 @@ class GitHubStore:
             self.restore_ok = False
             self._set("restoring", "Restoring datasets from GitHub…")
             try:
-                release = self._get_release(create=False)
-                if not release:
+                release = None
+                api_error: Exception | None = None
+                try:
+                    release = self._get_release(create=False)
+                except StoreError as exc:
+                    api_error = exc
+                    log.warning("GitHub release API unavailable (%s); trying the public release page", exc)
+
+                assets: list[dict] = []
+                if release:
+                    try:
+                        assets = self._assets(release)
+                    except StoreError as exc:
+                        if self.token:
+                            raise
+                        api_error = exc
+                        log.warning("GitHub asset API unavailable (%s); trying the public release page", exc)
+
+                if not assets and not self.token:
+                    try:
+                        assets = self._scrape_assets()
+                    except StoreError as exc:
+                        log.warning("Could not read the public release page: %s", exc)
+
+                if not assets:
+                    if api_error:
+                        raise api_error
                     self.restore_ok = True
-                    self._set("idle", "No GitHub data release yet", synced=True)
+                    if self.token:
+                        self._set("idle", "No GitHub data release yet", synced=True)
+                    else:
+                        self._set("read-only", "Read-only: add a GITHUB_TOKEN secret to save changes", synced=True)
                     return {"ok": True, "restored": 0, "missing_release": True}
-                assets = self._assets(release)
                 by_name = {a.get("name"): a for a in assets}
                 remote_index: dict = {}
                 index_assets = [
@@ -501,7 +558,10 @@ class GitHubStore:
                     os.replace(tmp, store_path)
 
                 self.restore_ok = True
-                self._set("idle", "GitHub storage is up to date", synced=True)
+                if self.token:
+                    self._set("idle", "GitHub storage is up to date", synced=True)
+                else:
+                    self._set("read-only", "Read-only: add a GITHUB_TOKEN secret to save changes", synced=True)
                 log.info("Restored %s dataset(s) from GitHub (%s skipped)", restored, skipped)
                 return {"ok": True, "restored": restored, "skipped": skipped,
                         "assets": self.asset_count}
@@ -552,7 +612,7 @@ def _cli() -> None:
     if args.command == "status":
         print(json.dumps({**store.summary(), "data_dir": str(data)}, indent=2))
         return
-    if not store.token:
+    if args.command == "seed" and not store.token:
         parser.error("Set GITHUB_TOKEN to a token with Contents: read and write.")
     if args.command == "seed":
         store.backup_all(datasets, index)
