@@ -7,10 +7,13 @@ the same cleaning, dedupe, clustering, ranking, map and KML pipeline as
 year-by-year comparison view.
 
 Each hotspot close-up can also get a **satellite land-cover analysis**: a
-pretrained OpenEarthMap segmentation model colours the clean Esri crop and
-reports the share of road, building, water, tree, grass, bare land, cropland
-and other paved surface, plus a 10 m roadside metric. It is optional — the
-website works without the heavy libraries and says so in the gallery.
+pretrained OpenEarthMap segmentation model colours the imagery and reports the
+share of road, building, water, tree, grass, bare land, cropland and other
+paved surface, plus a 10 m roadside metric. The analysis is clipped to each
+hotspot's true-radius circle, and a single-year dataset is drawn on satellite
+imagery from that year (Esri Wayback) rather than on today's roads. It is
+optional — the website works without the heavy libraries and says so in the
+gallery.
 
 It can run entirely on your computer, or online on Render with every dataset
 stored in a GitHub Release. There is no database server and no hidden cloud
@@ -198,6 +201,7 @@ The defaults mirror `n1_hotspots_v2.py`:
 | maximum snap distance | 1500 m |
 | circle radius | 500–1000 m, scaled by severity |
 | satellite PNGs, close-up PNGs | on |
+| historical imagery | on for single-year files (Wayback release checked before use) |
 | satellite land-cover analysis | on (skipped with a notice if the optional packages are missing) |
 
 The advanced panel also exposes the auto-method decision, death weight, circle
@@ -234,10 +238,21 @@ removes the source and every generated file.
 ### Satellite land cover
 
 The segmentation step is the model part of `Accident_Hotspot_Colab.ipynb`.
-For every hotspot it takes the **clean satellite crop** (before any pins,
-circles or scale bar are drawn) and labels each pixel with a pretrained
-OpenEarthMap model, by default `Firework2026/mask2former-satellite`. The crop is
-inference-capped at 1024 px and processed in 512 px tiles.
+For every hotspot it takes a **tight, pin-free satellite crop** (2.5× the
+hotspot radius, before any pins, circles or scale bar are drawn) and labels
+each pixel with a pretrained OpenEarthMap model, by default
+`Firework2026/mask2former-satellite`. The crop is fetched at zoom 17 (about
+1.1 m/px on the N1 corridor) and processed in 1024 px tiles, so the circle is
+not squeezed down with the surrounding landscape. Measurements and the visible
+colour are then clipped to the true hotspot circle; everything outside it is
+dimmed and excluded from the shares.
+
+A single-year build resolves the newest Esri Wayback release for that year
+(2015 → 2015-12-16, 2016 → 2016-12-20, and so on). Before the build uses a
+release it checks every tile under every hotspot crop and falls back to the
+previous release, or finally to current imagery, if a tile is missing. The
+page and CSV record the release date. Multi-year or undated files use current
+imagery because no single historical date fits them.
 
 The gallery shows the coloured overlay and nine shares: road, building, water,
 tree, grass/rangeland, bare land, cropland, paved/other developed and
@@ -261,8 +276,8 @@ and slower on CPU). Tune it with:
 | --- | --- | --- |
 | `N1_SEGMENTATION_MODEL` | `Firework2026/mask2former-satellite` | preferred Hugging Face repo; comma-separated fallbacks allowed |
 | `N1_SEGMENTATION_DEVICE` | `auto` | `auto`, `cpu`, `mps` or `cuda` |
-| `N1_SEGMENTATION_MAX_SIDE` | `1024` | longest side fed to the model |
-| `N1_SEGMENTATION_TILE` | `512` | inference tile size |
+| `N1_SEGMENTATION_MAX_SIDE` | `2048` | longest side fed to the model |
+| `N1_SEGMENTATION_TILE` | `1024` | inference tile size |
 | `N1_SEGMENTATION_THREADS` | up to 4 | CPU threads |
 | `N1_SEGMENTATION_ALPHA` | `0.5` | overlay opacity |
 
@@ -300,9 +315,10 @@ n1_hotspots_ranked.csv
 n1_events_clean.csv
 n1_hotspot_map.png
 n1_hotspot_1.png … n1_hotspot_N.png   (if close-ups are on)
-n1_hotspot_1_satellite.jpg …          clean satellite crop used by the model
-n1_hotspot_1_segmentation.png …       coloured land-cover overlay
-n1_landcover_summary.csv              per-hotspot class shares and metrics
+n1_hotspot_1_segment_source.jpg …     tight satellite crop fed to the model
+n1_hotspot_1_satellite.jpg …          circle-scoped satellite view
+n1_hotspot_1_segmentation.png …       coloured land-cover overlay (circle only)
+n1_landcover_summary.csv              per-hotspot circle shares and metrics
 n1_landcover_chart.png                stacked-bar chart of all hotspots
 n1_hotspot_streetmap.html
 n1_hotspots.kml
@@ -310,10 +326,11 @@ web/                                   website previews (JPEG/thumbnails)
 build.json                             full JSON result stored by the site
 ```
 
-The build JSON includes an `outputs.segmentation` block with the model name,
-device, status and every hotspot's shares and roadside values. Each hotspot in
-`build.hotspots` also carries a `landcover` copy, which is what the year page
-renders.
+The build JSON includes an `imagery` block (year, Wayback release/date, source
+and any fallback note), plus an `outputs.segmentation` block with the model
+name, device, status and every hotspot's circle shares and roadside values.
+Each hotspot in `build.hotspots` also carries a `landcover` copy, which is what
+the year page renders.
 
 The engine’s ranked CSV, clean-events CSV, KML and no-tile overview PNG are
 byte-for-byte identical to `n1_hotspots_v2.py` on the tested years; the
@@ -327,6 +344,7 @@ standalone street-map HTML matches as well.
 n1_hotspot_web/
 ├── app.py               Flask app: store, jobs, upload, pages, APIs
 ├── hotspot_engine.py    refactored build_hotspots() — clustering, maps, KML
+├── historical_imagery.py  year → Esri Wayback release + tile coverage check
 ├── satellite_segmentation.py  optional OpenEarthMap land-cover model + CLI
 ├── github_store.py      restore/save dataset zips in a GitHub Release
 ├── wsgi.py              production entry point for Gunicorn / Render
@@ -377,8 +395,8 @@ or testing one image:
 ```bash
 python3 satellite_segmentation.py status
 python3 satellite_segmentation.py segment \
-  --image data/datasets/<id>/outputs/n1_hotspot_1_satellite.jpg \
-  --width-m 5000 --rank 1 --name "Hotspot #1" --out /tmp/segtest
+  --image data/datasets/<id>/outputs/n1_hotspot_1_segment_source.jpg \
+  --width-m 1875 --radius-m 750 --rank 1 --name "Hotspot #1" --out /tmp/segtest
 ```
 
 ---
@@ -423,4 +441,4 @@ python3 satellite_segmentation.py segment \
 
 Mechanism and output formats: the original N1 accident agent
 (`n1_hotspots_v2.py` / `n1_hotspots_full.py`). Road geometry: OpenStreetMap
-contributors. Imagery: Esri World Imagery.
+contributors. Imagery: Esri World Imagery and Esri World Imagery Wayback.

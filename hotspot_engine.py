@@ -40,10 +40,16 @@ from PIL import Image
 from sklearn.cluster import DBSCAN
 from sklearn.metrics.pairwise import haversine_distances
 
+from historical_imagery import (
+    CURRENT_TILE_URL,
+    choose_imagery,
+    fetch_tile,
+)
+
 log = logging.getLogger(__name__)
 
 R = 6371.0
-ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+ESRI_IMAGERY = CURRENT_TILE_URL
 
 
 # --------------------------------------------------------------------------- config
@@ -63,6 +69,7 @@ class BuildConfig:
     no_tiles: bool = False
     no_zoom_pngs: bool = False
     segment_closeups: bool = True
+    imagery_year: int | None = None
     ignore_placeholder_times: bool = False
     snap_to_n1: bool = False
     tile_url: str = ESRI_IMAGERY
@@ -82,6 +89,13 @@ class BuildConfig:
         cfg.min_radius = max(50.0, float(cfg.min_radius))
         cfg.max_radius = max(cfg.min_radius, float(cfg.max_radius))
         cfg.method = cfg.method if cfg.method in ("auto", "dbscan", "windows") else "auto"
+        if cfg.imagery_year is not None:
+            try:
+                cfg.imagery_year = int(cfg.imagery_year)
+            except (TypeError, ValueError):
+                cfg.imagery_year = None
+            if cfg.imagery_year is not None and not (2000 <= cfg.imagery_year <= 2100):
+                cfg.imagery_year = None
         return cfg
 
     def to_dict(self) -> dict:
@@ -282,10 +296,13 @@ def _cluster_windows(d: pd.DataFrame, radius_km: float, min_events: int, how_man
 
 # --------------------------------------------------------------------------- satellite rendering
 class _Tiles:
-    def __init__(self, cache_dir: str, enabled: bool, tile_url: str):
+    def __init__(self, cache_dir: str, enabled: bool, tile_url: str,
+                 cache_key: str = "current", max_zoom: int = 17):
         self.cache_dir = cache_dir
         self.on = enabled
         self.tile_url = tile_url
+        self.cache_key = cache_key
+        self.max_zoom = max(3, min(19, int(max_zoom)))
         self.ok = 0
         self.fail = 0
 
@@ -293,31 +310,18 @@ class _Tiles:
         if not self.on:
             return None
         z, x, y = job
-        path = os.path.join(self.cache_dir, f"{z}_{x}_{y}.tile")
-        try:
-            if os.path.exists(path):
-                with open(path, "rb") as f:
-                    data = f.read()
-                img = Image.open(io.BytesIO(data)).convert("RGB")
-            else:
-                req = urllib.request.Request(
-                    self.tile_url.format(z=z, x=x, y=y),
-                    headers={"User-Agent": "n1-hotspot-web/1.0"},
-                )
-                with urllib.request.urlopen(req, timeout=20) as r:
-                    data = r.read()
-                img = Image.open(io.BytesIO(data)).convert("RGB")
-                os.makedirs(self.cache_dir, exist_ok=True)
-                with open(path, "wb") as f:
-                    f.write(data)
+        img = fetch_tile(
+            self.cache_dir, self.cache_key,
+            self.tile_url.format(z=z, x=x, y=y), z, x, y,
+        )
+        if img is not None:
             self.ok += 1
             return img
-        except Exception:
-            self.fail += 1
-            if self.ok == 0 and self.fail >= 6 and self.on:
-                self.on = False
-                log.warning("Could not download satellite tiles; maps will use a plain background.")
-            return None
+        self.fail += 1
+        if self.ok == 0 and self.fail >= 6 and self.on:
+            self.on = False
+            log.warning("Could not download satellite tiles; maps will use a plain background.")
+        return None
 
     def basemap(self, lon_min, lat_min, lon_max, lat_max, z):
         if not self.on:
@@ -399,24 +403,13 @@ class _Renderer:
         self.tiles = tiles
 
     def render(self, path, lon_min, lat_min, lon_max, lat_max, title, max_side, marker,
-               label_offset, clean_path=None):
+               label_offset, imagery_label=None, dpi=200):
         lat0 = (lat_min + lat_max) / 2
         kx = 1 / math.cos(math.radians(lat0))
         x0, x1 = float(_merc_x(lon_min)), float(_merc_x(lon_max))
         y0, y1 = float(_merc_y(lat_min)), float(_merc_y(lat_max))
-        z = _pick_zoom(lon_min, lat_min, lon_max, lat_max, max_side)
+        z = _pick_zoom(lon_min, lat_min, lon_max, lat_max, max_side, zmax=self.tiles.max_zoom)
         bm = self.tiles.basemap(lon_min, lat_min, lon_max, lat_max, z)
-        clean_saved = False
-        if clean_path and bm is not None:
-            # The segmentation model must see the imagery, not the crash pins,
-            # radius circles and scale bar drawn on the downloadable close-up.
-            clean = _crop_basemap(bm, x0, y0, x1, y1)
-            if clean is not None:
-                if str(clean_path).lower().endswith((".jpg", ".jpeg")):
-                    clean.save(clean_path, "JPEG", quality=92, optimize=True)
-                else:
-                    clean.save(clean_path, "PNG", optimize=True)
-                clean_saved = True
         fig_w = 11.0
         fig_h = min(16.0, max(5.0, fig_w * (y1 - y0) / (x1 - x0) + 0.7))
         fig, ax = plt.subplots(figsize=(fig_w, fig_h))
@@ -469,15 +462,43 @@ class _Renderer:
                        label="hotspot (true radius)"),
             ]
             ax.legend(handles=handles, loc="upper right", fontsize=8, framealpha=0.85)
-            note = "Imagery: Esri World Imagery" if bm is not None else "No satellite picture (offline)"
+            note = imagery_label or ("Imagery: Esri World Imagery" if bm is not None else "No satellite picture (offline)")
             ax.text(0.995, 0.005, note, transform=ax.transAxes, ha="right", va="bottom", color="white",
                     fontsize=6.5, zorder=10, bbox=dict(fc="black", ec="none", alpha=0.4, pad=1))
             ax.set_title(title, fontsize=12, loc="left")
             fig.tight_layout()
-            fig.savefig(path, dpi=200)
-            return clean_saved
+            fig.savefig(path, dpi=dpi)
         finally:
             plt.close(fig)
+
+    def save_clean_crop(self, path, lon_min, lat_min, lon_max, lat_max,
+                        max_tiles: int = 24):
+        """Save a pin-free, high-resolution crop for segmentation.
+
+        Returns ``{"width_m", "height_m", "zoom", "pixels"}`` or ``None`` when
+        the tiles are unavailable.  The bounds are square in Mercator metres,
+        so the hotspot circle is a true circle in the saved image.
+        """
+        lat0 = (lat_min + lat_max) / 2
+        kx = 1 / math.cos(math.radians(lat0))
+        x0, x1 = float(_merc_x(lon_min)), float(_merc_x(lon_max))
+        y0, y1 = float(_merc_y(lat_min)), float(_merc_y(lat_max))
+        z = _pick_zoom(lon_min, lat_min, lon_max, lat_max, max_tiles, zmax=self.tiles.max_zoom)
+        bm = self.tiles.basemap(lon_min, lat_min, lon_max, lat_max, z)
+        crop = _crop_basemap(bm, x0, y0, x1, y1)
+        if crop is None:
+            return None
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        if str(path).lower().endswith((".jpg", ".jpeg")):
+            crop.save(path, "JPEG", quality=95, optimize=True)
+        else:
+            crop.save(path, "PNG", optimize=True)
+        return {
+            "width_m": (x1 - x0) * math.cos(math.radians(lat0)),
+            "height_m": (y1 - y0) * math.cos(math.radians(lat0)),
+            "zoom": z,
+            "pixels": crop.size,
+        }
 
 
 # --------------------------------------------------------------------------- web helpers
@@ -767,8 +788,40 @@ def build_hotspots(
 
     hotspots = _sanitize(H.to_dict(orient="records"))
 
-    # ---------------------------------------------------------------- analytics
+    # ---------------------------------------------------------------- imagery year
+    # A single-year file is drawn on that year's satellite imagery.  Wayback
+    # coverage is verified around every hotspot before it is accepted; if a
+    # release is incomplete the build records the fallback to current imagery.
     years = sorted({int(y) for y in df["date"].dropna().dt.year.unique()})
+    imagery_year = cfg.imagery_year
+    if imagery_year is None and len(years) == 1:
+        imagery_year = years[0]
+    cfg.imagery_year = imagery_year
+    if cfg.no_tiles:
+        imagery = {
+            "requested_year": imagery_year,
+            "year": imagery_year,
+            "kind": "off",
+            "status": "off",
+            "source": None,
+            "release": None,
+            "date": None,
+            "label": "No satellite imagery",
+            "tile_url": cfg.tile_url,
+            "cache_key": "current",
+            "max_zoom": 17,
+            "resolution_m": None,
+            "note": "Satellite imagery was switched off for this build.",
+            "tiles_checked": 0,
+            "tiles_missing": 0,
+        }
+    else:
+        imagery = choose_imagery(imagery_year, hotspots, cache_dir, progress=report,
+                                 check_closeups=not cfg.no_zoom_pngs)
+        if imagery.get("note"):
+            log.info("Imagery: %s", imagery["note"])
+
+    # ---------------------------------------------------------------- analytics
     monthly = []
     dated = ev.dropna(subset=["date"])
     if len(dated):
@@ -811,8 +864,14 @@ def build_hotspots(
 
     # ---------------------------------------------------------------- satellite PNGs
     report(46, "Drawing the satellite overview map")
-    tiles = _Tiles(cache_dir, not cfg.no_tiles, cfg.tile_url)
+    tiles = _Tiles(
+        cache_dir, not cfg.no_tiles, imagery["tile_url"],
+        cache_key=imagery.get("cache_key") or "current",
+        max_zoom=imagery.get("max_zoom") or 17,
+    )
     renderer = _Renderer(ev, H, tiles)
+    imagery_note = ("No satellite picture (offline)" if cfg.no_tiles
+                    else f"Imagery: {imagery.get('label') or 'Esri World Imagery'}")
     if len(ev):
         pad_lat = max((ev.latitude.max() - ev.latitude.min()) * 0.06, 0.02)
         pad_lon = max((ev.longitude.max() - ev.longitude.min()) * 0.06, 0.02)
@@ -822,6 +881,7 @@ def build_hotspots(
             ev.longitude.max() + pad_lon, ev.latitude.max() + pad_lat,
             f"N1 crashes: {len(ev)} points, top {len(H)} hotspots",
             max_side=10, marker=9, label_offset=(15, 15),
+            imagery_label=imagery_note,
         )
 
     closeups: list[dict] = []
@@ -835,14 +895,27 @@ def build_hotspots(
             rank = int(h["rank"])
             title = (f"Hotspot #{rank}: {str(h.main_place)[:50]}   |   {int(h.crashes)} crashes, "
                      f"{int(h.deaths)} deaths, {int(h.injuries)} injured   |   circle radius {int(h.radius_m)} m")
-            clean_name = f"n1_hotspot_{rank}_satellite.jpg"
-            clean_saved = renderer.render(
+            renderer.render(
                 here(f"n1_hotspot_{rank}.png"),
                 h.lon - dlon, h.lat - dlat, h.lon + dlon, h.lat + dlat,
-                title, max_side=6, marker=55, label_offset=(22, 22),
-                clean_path=here(clean_name),
+                title, max_side=20, marker=55, label_offset=(22, 22),
+                imagery_label=imagery_note, dpi=160,
             )
-            if clean_saved:
+            if not cfg.segment_closeups:
+                continue
+            # A tight, pin-free crop around the true radius is what the model
+            # sees.  At z17 the circle gets roughly four times more pixels than
+            # the old whole-close-up crop, and only the circle is measured.
+            seg_half = max(300.0, 1.25 * float(h.radius_m))
+            sdlat = seg_half / 110540.0
+            sdlon = seg_half / (111320.0 * math.cos(math.radians(h.lat)))
+            clean_name = f"n1_hotspot_{rank}_segment_source.jpg"
+            crop_info = renderer.save_clean_crop(
+                here(clean_name),
+                h.lon - sdlon, h.lat - sdlat, h.lon + sdlon, h.lat + sdlat,
+                max_tiles=24,
+            )
+            if crop_info:
                 closeups.append({
                     "rank": rank,
                     "hotspot": h.main_place,
@@ -855,7 +928,13 @@ def build_hotspots(
                     "lon": float(h.lon),
                     "radius_m": int(h.radius_m),
                     "clean_path": here(clean_name),
-                    "width_m": 2.0 * half,
+                    "width_m": float(crop_info["width_m"]),
+                    "height_m": float(crop_info["height_m"]),
+                    "zoom": crop_info["zoom"],
+                    "imagery": {
+                        key: imagery.get(key) for key in
+                        ("year", "kind", "source", "release", "date", "label")
+                    },
                 })
 
     # ---------------------------------------------------------------- interactive HTML
@@ -1071,6 +1150,7 @@ d.innerHTML='<b>N1 crash hotspots</b> ('+P.length+' crashes)<br><span style="col
         "metrics": {**totals, "hotspots": int(n_found), "shown": int(len(H))},
         "config": cfg.to_dict(),
         "hotspots": hotspots,
+        "imagery": imagery,
         "analytics": analytics,
         "outputs": outputs,
         "generated_at": pd.Timestamp.utcnow().isoformat(),

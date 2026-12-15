@@ -4,6 +4,7 @@
 {% set s = b.summary if b else none %}
 {% set seg = b.outputs.get('segmentation') if b else none %}
 {% set seg_ok = seg and seg.status in ('ok', 'partial') %}
+{% set imagery = b.get('imagery') if b else none %}
 {% block title %}{{ ds.label }} hotspots — N1 Hotspot Lab{% endblock %}
 
 {% block content %}
@@ -147,6 +148,10 @@
         <div>
           <h3>Satellite overview</h3>
           <p>{{ b.metrics.crashes|nice }} crash points · top {{ b.metrics.shown }} hotspots · numbered circles use true radius</p>
+          {% if imagery %}
+          <p class="imagery-line">{{ imagery.label }}{% if imagery.resolution_m %} · about {{ '%.1f'|format(imagery.resolution_m) }} m/px{% endif %}</p>
+          {% if imagery.status == 'current_fallback' %}<p class="imagery-warning">{{ imagery.note }}</p>{% endif %}
+          {% endif %}
         </div>
         <a class="btn btn-light btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.map_png) }}" download>Download full PNG</a>
       </div>
@@ -244,9 +249,10 @@
         {% if lc %}
         <div class="landcover-panel">
           <div class="landcover-head">
-            <span class="eyebrow">Satellite land cover</span>
+            <span class="eyebrow">Inside the hotspot circle</span>
             <span class="landcover-resolution">{{ '%.1f'|format(lc.m_per_px) }} m/px · {{ (seg.model or '').split('/')[-1] if seg and seg.model else 'OpenEarthMap model' }}</span>
           </div>
+          {% if imagery %}<p class="landcover-imagery">{{ imagery.label }}</p>{% endif %}
           <div class="landcover-bar" role="img" aria-label="Land-cover composition around {{ h.main_place }}">
             {% for share in lc.shares %}{% if share.pct > 0 %}<i style="width:{{ share.pct }}%;background:{{ share.color }}" title="{{ share.label }}: {{ '%.1f'|format(share.pct) }}%"></i>{% endif %}{% endfor %}
           </div>
@@ -280,8 +286,8 @@
     <div class="landcover-chart-head">
       <div>
         <span class="eyebrow">Satellite land cover</span>
-        <h3>What surrounds the ranked hotspots</h3>
-        <p>Nine OpenEarthMap classes from {{ (seg.model or 'the segmentation model').split('/')[-1] }}{% if seg.device %} · ran on {{ seg.device }}{% endif %}. Roadside buffers use the model’s {{ seg.near_m|int }} m scale.</p>
+        <h3>What is inside the ranked hotspot circles</h3>
+        <p>Nine OpenEarthMap classes measured only inside each hotspot’s true-radius circle, not the surrounding crop. Imagery: {{ imagery.label if imagery else 'Esri World Imagery' }}{% if seg.device %} · model ran on {{ seg.device }}{% endif %}. Roadside buffers use the model’s {{ seg.near_m|int }} m scale.</p>
       </div>
       <div class="mini-actions">
         <a href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.summary_csv) }}" download>Results CSV</a>
@@ -442,7 +448,7 @@
         {% if seg_ok %}
         <li>
           <span class="file-ico">CSV</span>
-          <div><strong>Land-cover results</strong><span>Nine class shares plus 10 m roadside and water-body metrics for every hotspot</span></div>
+          <div><strong>Land-cover results</strong><span>Nine class shares inside each hotspot circle, plus 10 m roadside and water-body metrics</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=seg.summary_csv) }}" download>Download</a>
         </li>
         {% if seg.chart_png %}
@@ -474,7 +480,7 @@
         {% if zlc %}
         <li>
           <span class="file-ico">PNG</span>
-          <div><strong>Hotspot #{{ z.rank }} land-cover overlay</strong><span>Satellite crop coloured by road, building, water, tree and crop classes</span></div>
+          <div><strong>Hotspot #{{ z.rank }} land-cover overlay</strong><span>Land cover inside the hotspot circle, with the rest of the crop dimmed</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=zlc.overlay_png) }}" download>Download</a>
         </li>
         {% endif %}
@@ -505,6 +511,7 @@
         <div><dt>Circle radius</dt><dd>{{ cfg.min_radius|int }}–{{ cfg.max_radius|int }} m</dd></div>
         <div><dt>Placeholder times</dt><dd>{{ 'ignored' if cfg.ignore_placeholder_times else 'kept' }}</dd></div>
         <div><dt>Snap to N1</dt><dd>{{ 'on' if cfg.snap_to_n1 else 'off' }}</dd></div>
+        <div><dt>Imagery</dt><dd>{{ imagery.label if imagery else 'Esri World Imagery' }}</dd></div>
         <div><dt>Land-cover analysis</dt><dd>{{ 'on' if cfg.segment_closeups else ('off' if cfg.segment_closeups is defined else 'not in this build') }}</dd></div>
       </dl>
       <button class="btn btn-dark btn-sm btn-block" data-open-rebuild>Adjust &amp; rebuild</button>
@@ -578,6 +585,7 @@
         <label class="check"><input type="checkbox" name="zoom_pngs" {{ 'checked' if not cfg.no_zoom_pngs }}> Draw a close-up PNG for every hotspot</label>
         <label class="check"><input type="checkbox" name="segmentation" {{ 'checked' if cfg.get('segment_closeups', true) }}> Add satellite land-cover analysis to each close-up</label>
       </div>
+      <p class="muted" style="font-size:11px;margin-top:8px">Single-year builds try that year's Esri Wayback imagery first. If a tile is missing, they fall back to the previous release or current imagery and record it in the build report.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" data-close-rebuild>Cancel</button>
         <button type="submit" class="btn btn-primary">Start rebuild</button>

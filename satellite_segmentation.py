@@ -5,10 +5,12 @@ This is the model part of ``Accident_Hotspot_Colab.ipynb`` wired into the
 website build.  A pretrained Mask2Former / OpenEarthMap checkpoint labels the
 clean Esri satellite crop behind every hotspot close-up, then the app shows:
 
-* the segmentation overlay next to the normal close-up,
-* nine land-cover shares (road, building, water, tree, grass, bare land,
-  cropland, other paved/developed, background),
-* the share of road within 10 m of water or buildings, and water-body counts,
+* a circle-scoped segmentation overlay next to the normal close-up,
+* nine land-cover shares measured only inside the hotspot radius (road,
+  building, water, tree, grass, bare land, cropland, other paved/developed,
+  background),
+* the share of road inside the circle within 10 m of water or buildings, and
+  water-body counts inside the circle,
 * a per-hotspot CSV plus a year-level stacked-bar chart.
 
 Torch and transformers are optional.  The rest of the site keeps working when
@@ -20,8 +22,8 @@ clear status instead of failing.  Install them with:
 Environment variables:
     N1_SEGMENTATION_MODEL       preferred Hugging Face repo (comma-separated)
     N1_SEGMENTATION_DEVICE      auto (default), cpu, mps or cuda
-    N1_SEGMENTATION_MAX_SIDE    longest side used for inference (default 1024)
-    N1_SEGMENTATION_TILE        inference tile size (default 512)
+    N1_SEGMENTATION_MAX_SIDE    longest side used for inference (default 2048)
+    N1_SEGMENTATION_TILE        inference tile size (default 1024)
     N1_SEGMENTATION_THREADS     CPU threads when running on CPU
     N1_SEGMENTATION_ALPHA       overlay opacity, 0..1 (default 0.5)
 
@@ -45,7 +47,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 # MPS knows a subset of PyTorch ops.  Setting this before torch is imported
@@ -217,6 +219,29 @@ def _shorten(text, limit: int = 30) -> str:
     return value if len(value) <= limit else value[:limit - 1] + "…"
 
 
+def circle_mask(size: tuple[int, int], radius_px: float) -> np.ndarray:
+    """Boolean mask for a centred circle of ``radius_px`` pixels."""
+    width, height = size
+    yy, xx = np.ogrid[:height, :width]
+    cx, cy = (width - 1) / 2.0, (height - 1) / 2.0
+    radius = max(2.0, float(radius_px))
+    return ((xx - cx) ** 2 + (yy - cy) ** 2) <= radius ** 2
+
+
+def _scope_ring(image: Image.Image, mask: np.ndarray) -> Image.Image:
+    """Draw a white/orange ring on the circle used for the measurements."""
+    result = image.copy()
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return result
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    draw = ImageDraw.Draw(result)
+    width = max(2, round(min(image.size) / 320))
+    draw.ellipse(bbox, outline=(255, 255, 255), width=width + 2)
+    draw.ellipse(bbox, outline=(255, 90, 31), width=width)
+    return result
+
+
 # --------------------------------------------------------------------- segmenter
 class Segmenter:
     """Lazy loader around the notebook's pretrained segmentation model."""
@@ -229,8 +254,8 @@ class Segmenter:
         progress=None,
     ):
         self.preferred_model = preferred_model
-        self.tile = tile or _env_int("N1_SEGMENTATION_TILE", 512, 128)
-        self.max_side = max_side or _env_int("N1_SEGMENTATION_MAX_SIDE", 1024, 256)
+        self.tile = tile or _env_int("N1_SEGMENTATION_TILE", 1024, 128)
+        self.max_side = max_side or _env_int("N1_SEGMENTATION_MAX_SIDE", 2048, 256)
         self.progress = progress or (lambda pct, msg: None)
         self.model = None
         self.processor = None
@@ -421,7 +446,16 @@ class Segmenter:
         size = (max(1, round(image.width * ratio)), max(1, round(image.height * ratio)))
         return image.resize(size, Image.LANCZOS)
 
-    def measure(self, segmentation: np.ndarray, m_per_px: float, near_m: float = NEAR_M) -> tuple[dict, dict]:
+    def measure(self, segmentation: np.ndarray, m_per_px: float, near_m: float = NEAR_M,
+                mask: np.ndarray | None = None) -> tuple[dict, dict]:
+        """Measure class shares, optionally only inside a hotspot circle."""
+        if mask is None:
+            valid = np.ones(segmentation.shape, dtype=bool)
+        else:
+            valid = np.asarray(mask, dtype=bool)
+            if valid.shape != segmentation.shape:
+                raise ValueError("The hotspot mask must match the segmentation size.")
+        area_px = max(1, int(valid.sum()))
         masks = {
             group: np.isin(
                 segmentation,
@@ -431,26 +465,31 @@ class Segmenter:
         }
         stats: dict = {}
         for group in GROUP_KEYS:
-            stats[GROUP_CSV[group]] = float(100.0 * masks[group].mean())
-        road = masks["road"]
+            inside = masks[group] & valid
+            stats[GROUP_CSV[group]] = float(100.0 * inside.sum() / area_px)
+        road = masks["road"] & valid
         for group, key in (("water", "road_near_water_pct"), ("building", "road_near_building_pct")):
-            if road.any() and masks[group].any():
-                distance = ndimage.distance_transform_edt(~masks[group]) * m_per_px
+            target = masks[group] & valid
+            if road.any() and target.any():
+                distance = ndimage.distance_transform_edt(~target) * m_per_px
                 stats[key] = float(100.0 * (road & (distance <= near_m)).sum() / road.sum())
             else:
                 stats[key] = 0.0
-        labels, count = ndimage.label(masks["water"])
-        areas = (ndimage.sum(masks["water"], labels, range(1, count + 1)) * m_per_px ** 2
+        water = masks["water"] & valid
+        labels, count = ndimage.label(water)
+        areas = (ndimage.sum(water, labels, range(1, count + 1)) * m_per_px ** 2
                  if count else np.array([]))
         big = areas[areas >= 100] if len(areas) else areas
         stats["water_bodies_over_100m2"] = int(len(big))
         stats["largest_water_body_m2"] = float(big.max()) if len(big) else 0.0
         stats["road_area_m2"] = float(road.sum() * m_per_px ** 2)
+        stats["analysis_area_m2"] = float(area_px * m_per_px ** 2)
         stats["image_area_m2"] = float(segmentation.size * m_per_px ** 2)
         return stats, masks
 
     def overlay(self, image: Image.Image, segmentation: np.ndarray,
-                alpha: float | None = None) -> Image.Image:
+                alpha: float | None = None, mask: np.ndarray | None = None) -> Image.Image:
+        """Colour the classes inside ``mask`` and dim everything outside it."""
         alpha = _env_float("N1_SEGMENTATION_ALPHA", 0.5, 0.0, 1.0) if alpha is None else alpha
         image = image.convert("RGB")
         if segmentation.shape != (image.height, image.width):
@@ -460,7 +499,20 @@ class Segmenter:
         color = np.zeros((image.height, image.width, 3), dtype=np.uint8)
         for index, label in self.id2label.items():
             color[segmentation == index] = GROUP_RGB[group_of(label)]
-        return Image.blend(image, Image.fromarray(color), alpha)
+        colored = Image.blend(image, Image.fromarray(color), alpha)
+        if mask is None:
+            return colored
+        valid = np.asarray(mask, dtype=bool)
+        if valid.shape != (image.height, image.width):
+            valid = np.asarray(
+                Image.fromarray((valid * 255).astype(np.uint8)).resize(image.size, Image.NEAREST),
+                dtype=np.uint8
+            ) > 127
+        mask_image = Image.fromarray((valid * 255).astype(np.uint8), "L")
+        gray = image.convert("L").convert("RGB")
+        outside = Image.blend(gray, Image.new("RGB", image.size, (18, 24, 22)), 0.58)
+        scoped = Image.composite(colored, outside, mask_image)
+        return _scope_ring(scoped, valid)
 
 
 # --------------------------------------------------------------------- outputs
@@ -494,6 +546,8 @@ def _flat_row(
         "latitude": float(item["lat"]) if item.get("lat") is not None else None,
         "longitude": float(item["lon"]) if item.get("lon") is not None else None,
         "radius_m": int(item.get("radius_m") or 0),
+        "scope": "hotspot radius",
+        "analysis_area_m2": round(float(stats.get("analysis_area_m2") or 0.0), 1),
         "near_m": float(NEAR_M),
         "model": info.get("model"),
         "arch": info.get("arch"),
@@ -513,6 +567,13 @@ def _flat_row(
         "road_area_m2": round(float(stats["road_area_m2"]), 1),
         "road_area_ha": round(float(stats["road_area_m2"]) / 10000.0, 2),
     }
+    imagery = item.get("imagery") or {}
+    row.update({
+        "imagery_year": imagery.get("year"),
+        "imagery_date": imagery.get("date"),
+        "imagery_release": imagery.get("release"),
+        "imagery_source": imagery.get("source"),
+    })
     for group in GROUP_KEYS:
         row[GROUP_CSV[group]] = round(float(stats[GROUP_CSV[group]]), 2)
     return row
@@ -521,8 +582,9 @@ def _flat_row(
 def _write_summary(rows: list[dict], out_dir: str) -> str:
     columns = [
         "rank", "hotspot", "district", "crashes", "deaths", "injuries",
-        "latitude", "longitude", "radius_m", "near_m", "model", "arch", "device",
-        "m_per_px", "image_width", "image_height",
+        "latitude", "longitude", "radius_m", "scope", "analysis_area_m2", "near_m",
+        "imagery_year", "imagery_date", "imagery_release", "imagery_source",
+        "model", "arch", "device", "m_per_px", "image_width", "image_height",
     ] + [GROUP_CSV[group] for group in GROUP_KEYS] + [
         "road_near_water_pct", "road_near_building_pct",
         "water_bodies_over_100m2", "largest_water_body_m2", "road_area_m2",
@@ -554,8 +616,8 @@ def _write_chart(rows: list[dict], out_dir: str) -> tuple[str | None, str | None
             left += values[group]
         ax.set_xlim(0, 100)
         ax.invert_yaxis()
-        ax.set_xlabel("% of the satellite crop")
-        ax.set_title("Satellite land cover around ranked hotspots", loc="left", fontsize=13, fontweight="bold")
+        ax.set_xlabel("% inside the hotspot circle")
+        ax.set_title("Land cover inside ranked hotspot circles", loc="left", fontsize=13, fontweight="bold")
         ax.grid(axis="x", color="#e4ddcf", linewidth=0.7)
         ax.set_axisbelow(True)
         for spine in ("top", "right"):
@@ -580,28 +642,31 @@ def generate_hotspot(
     item: dict,
     out_dir: str,
 ) -> dict:
-    """Segment one clean satellite crop and write its overlay + stats."""
+    """Segment the tight crop around one hotspot radius and write its overlay + stats."""
     clean_path = item.get("clean_path")
     if not clean_path or not os.path.exists(clean_path):
         raise SegmentationUnavailable("The clean satellite crop is missing for this hotspot.")
     width_m = float(item.get("width_m") or 0)
     if width_m <= 0:
         raise SegmentationUnavailable("The satellite crop has no usable geographic width.")
+    radius_m = float(item.get("radius_m") or width_m / 2.5)
     rank = int(item["rank"])
     with Image.open(clean_path) as source:
         source = source.convert("RGB")
-        original_width = source.width
         image = segmenter.prepare_image(source)
-        satellite_web = f"web/hotspot_{rank}_satellite.jpg"
-        _web_jpeg(source, os.path.join(out_dir, satellite_web), max_width=1100, quality=82)
     m_per_px = width_m / max(1, image.width)
+    radius_px = radius_m / width_m * image.width
+    mask = circle_mask(image.size, radius_px)
     segmentation = segmenter.segment_image(image)
-    stats, _ = segmenter.measure(segmentation, m_per_px)
-    overlay_image = segmenter.overlay(image, segmentation)
+    stats, _ = segmenter.measure(segmentation, m_per_px, mask=mask)
+    overlay_image = segmenter.overlay(image, segmentation, mask=mask)
+    satellite_scope = segmenter.overlay(image, segmentation, alpha=0.0, mask=mask)
     overlay_png = f"n1_hotspot_{rank}_segmentation.png"
     overlay_web = f"web/hotspot_{rank}_segmentation.jpg"
+    satellite_web = f"web/hotspot_{rank}_satellite.jpg"
     overlay_image.save(os.path.join(out_dir, overlay_png), "PNG", optimize=True)
-    _web_jpeg(overlay_image, os.path.join(out_dir, overlay_web), max_width=1100, quality=84)
+    _web_jpeg(overlay_image, os.path.join(out_dir, overlay_web), max_width=1100, quality=86)
+    _web_jpeg(satellite_scope, os.path.join(out_dir, satellite_web), max_width=1100, quality=86)
     return _flat_row(
         item=item,
         info=segmenter.info(),
@@ -621,11 +686,11 @@ def segment_closeups(
     preferred_model: str | None = None,
 ) -> dict:
     """
-    Segment every hotspot's clean satellite crop.
+    Segment every hotspot's tight satellite crop, measuring only its circle.
 
-    ``items`` needs ``rank``, ``hotspot``/``main_place``, ``clean_path`` and
-    ``width_m`` (the geographic width of the crop).  A failure on one hotspot
-    does not discard the others.
+    ``items`` needs ``rank``, ``hotspot``/``main_place``, ``clean_path``,
+    ``width_m`` (geographic width of the crop) and ``radius_m``.  A failure on
+    one hotspot does not discard the others.
     """
     progress = progress or (lambda pct, msg: None)
     info = dependency_status()
@@ -711,6 +776,8 @@ def _cli() -> None:
     one.add_argument("--out", required=True, help="Output directory")
     one.add_argument("--rank", type=int, default=1)
     one.add_argument("--width-m", type=float, required=True, help="Geographic width of the crop in metres")
+    one.add_argument("--radius-m", type=float, default=None,
+                     help="Hotspot circle radius in metres (default: width/2.5)")
     one.add_argument("--name", default="Hotspot")
     args = parser.parse_args()
 
@@ -727,6 +794,7 @@ def _cli() -> None:
             "main_place": args.name,
             "clean_path": args.image,
             "width_m": args.width_m,
+            "radius_m": args.radius_m if args.radius_m is not None else args.width_m / 2.5,
         }],
         args.out,
         progress=lambda pct, msg: print(f"{pct:5.1f}%  {msg}"),
