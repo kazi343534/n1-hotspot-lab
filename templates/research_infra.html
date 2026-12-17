@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}Accidents & road infrastructure — N1 Hotspot Lab{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span>
+      <a href="{{ url_for('research_hub_page') }}">Research</a><span>/</span><span>Infrastructure</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>Accidents &amp; road infrastructure</h1>
+      <span class="pill pill-soft">Module 4</span>
+    </div>
+    <p class="page-sub">
+      How crash types sit around mapped flyovers, foot overbridges, U-turns, bridges, toll plazas,
+      junctions, railway crossings, bus stops, markets, schools, fuel stations and commercial areas —
+      measured as straight-line distance at 100 m, 250 m, 500 m and 1 km thresholds.
+      This is spatial association only, not evidence of cause.
+    </p>
+  </div>
+</div>
+
+{% include "research_nav.html" %}
+
+<form class="research-filters" id="infraFilters" autocomplete="off">
+  <label class="filter-field">
+    <span>Year</span>
+    <select id="iYear" name="year"></select>
+  </label>
+  <label class="filter-field">
+    <span>District</span>
+    <select id="iDistrict" name="district"></select>
+  </label>
+  <label class="filter-field">
+    <span>Accident category</span>
+    <select id="iCategory" name="category"></select>
+  </label>
+  <label class="filter-field">
+    <span>Hotspot status</span>
+    <select id="iHotspot" name="hotspot"></select>
+  </label>
+  <label class="filter-field">
+    <span>Infrastructure type</span>
+    <select id="iInfra" name="infra"></select>
+  </label>
+  <label class="filter-field">
+    <span>Distance threshold</span>
+    <select id="iThreshold" name="threshold"></select>
+  </label>
+  <div class="filter-actions">
+    <button type="button" class="btn btn-ghost btn-sm" id="iReset">Reset filters</button>
+  </div>
+  <p class="filter-note" id="infraFilterNote"></p>
+</form>
+
+<div id="infraLoading" class="research-loading">
+  <span class="spinner spinner-lg"></span>
+  <p>Measuring crash-to-infrastructure distances…</p>
+</div>
+
+<div id="infraError" class="research-alert is-danger" hidden></div>
+<div id="infraAlerts"></div>
+
+<div id="infraContent" hidden>
+  <section class="research-stats" id="infraKpis" aria-label="Spatial association headline"></section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Map</div>
+        <h2 id="infraMapTitle">Crashes near the selected infrastructure</h2>
+      </div>
+      <p class="section-aside">Mapped features of the selected type are teal markers; crashes within the threshold are orange dots, crashes farther away are pale grey dots. Distances are straight-line.</p>
+    </div>
+    <div class="map-layout research-map-layout">
+      <div class="map-frame research-map" id="infraMap"></div>
+      <aside class="side-card" id="infraSide"></aside>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Proximity</div>
+        <h2>Crash distance to each infrastructure type</h2>
+      </div>
+      <p class="section-aside">Left: share of mapped crashes within each threshold for the selected type. Right: share of all mapped crashes within the selected threshold for each type (low-coverage types are flagged).</p>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3 id="proxTitle">Crashes within each threshold</h3><p id="proxSub">Selected infrastructure type</p></div>
+          <span class="chart-tag" id="proxTag">Crash counts</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chartProxProfile"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3 id="shareTitle">Crashes within 500 m by infrastructure type</h3><p>Share of mapped crashes, all mapped features of each type</p></div>
+          <span class="chart-tag">Low coverage flagged</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chartInfraShare"></canvas></div>
+      </article>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3 id="mixTitle">Accident-type mix near vs far</h3><p id="mixSub">Within 500 m of markets/bazaars vs farther away</p></div>
+          <span class="chart-tag">100% stacked</span>
+        </div>
+        <div class="chart-wrap chart-wrap-lg"><canvas id="chartInfraMix"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3 id="trendTitle">Yearly trend near the selected type</h3><p id="trendSub">Crashes within each threshold by year (year filter not applied)</p></div>
+          <span class="chart-tag">Multi-line</span>
+        </div>
+        <div class="chart-wrap chart-wrap-lg"><canvas id="chartInfraTrend"></canvas></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">All infrastructure types</div>
+        <h2>Distances and threshold counts</h2>
+      </div>
+      <p class="section-aside">Click any row to make that infrastructure type the selected one. Low-coverage OSM types carry a caution label.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="infraTableWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Selected type</div>
+        <h2 id="byCategoryTitle">Accident categories near the selected infrastructure</h2>
+      </div>
+      <p class="section-aside" id="byCategoryAside"></p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="byCategoryWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Geography</div>
+        <h2>By district and hotspot status</h2>
+      </div>
+      <p class="section-aside">Descriptive breakdowns for the selected infrastructure type and threshold. Small district counts are unstable; read medians with care.</p>
+    </div>
+    <div class="research-grid-2">
+      <div class="table-card" id="byDistrictWrap"></div>
+      <div class="table-card" id="byHotspotWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Read carefully</div>
+        <h2>Data coverage &amp; limitations</h2>
+      </div>
+    </div>
+    <div class="research-panel" id="infraNotes"></div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_infra.js') }}"></script>
+{% endblock %}

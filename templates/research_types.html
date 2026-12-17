@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Accident-type classification — N1 Hotspot Lab{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span>
+      <a href="{{ url_for('research_hub_page') }}">Research</a><span>/</span><span>Accident types</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>Accident-type classification</h1>
+      <span class="pill pill-soft">Module 1</span>
+    </div>
+    <p class="page-sub">
+      Rule-based classification of the raw <code>accident_type</code> wording into eight analysis categories.
+      The original field is preserved and ambiguous or generic wording is never guessed into a mechanism.
+    </p>
+  </div>
+</div>
+
+{% include "research_nav.html" %}
+
+<form class="research-filters" id="typesFilters" autocomplete="off">
+  <label class="filter-field">
+    <span>Year</span>
+    <select id="fYear" name="year"></select>
+  </label>
+  <label class="filter-field">
+    <span>District</span>
+    <select id="fDistrict" name="district"></select>
+  </label>
+  <label class="filter-field">
+    <span>Accident category</span>
+    <select id="fCategory" name="category"></select>
+  </label>
+  <label class="filter-field">
+    <span>Hotspot status</span>
+    <select id="fHotspot" name="hotspot"></select>
+  </label>
+  <div class="filter-actions">
+    <button type="button" class="btn btn-ghost btn-sm" id="fReset">Reset filters</button>
+  </div>
+  <p class="filter-note" id="typesFilterNote"></p>
+</form>
+
+<div id="typesLoading" class="research-loading">
+  <span class="spinner spinner-lg"></span>
+  <p>Classifying accident types…</p>
+</div>
+
+<div id="typesError" class="research-alert is-danger" hidden></div>
+<div id="typesAlerts"></div>
+
+<div id="typesContent" hidden>
+  <section class="research-stats" id="typesKpis" aria-label="Headline figures"></section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Category mix</div>
+        <h2>How crashes classify</h2>
+      </div>
+      <p class="section-aside">Counts come from the raw accident_type text. “Other / mixed / unspecified” holds generic collision wording, missing values and reports naming conflicting mechanisms.</p>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Category share</h3><p>Share of crashes in the current selection</p></div>
+        </div>
+        <div class="chart-wrap"><canvas id="chartTypeMix"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Deaths and injuries by category</h3><p>Totals recorded on classified crashes</p></div>
+        </div>
+        <div class="chart-wrap"><canvas id="chartTypeSeverity"></canvas></div>
+      </article>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Category mix by year</h3><p>Crashes per category, 2015–2026 (year filter not applied)</p></div>
+          <span class="chart-tag">Counts</span>
+        </div>
+        <div class="chart-wrap chart-wrap-lg"><canvas id="chartTypeTrend"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>District mix by category</h3><p>Composition within each district (district filter not applied)</p></div>
+          <span class="chart-tag">100% stacked</span>
+        </div>
+        <div class="chart-wrap chart-wrap-lg"><canvas id="chartDistrictMix"></canvas></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Category table</div>
+        <h2>Counts, shares and severity</h2>
+      </div>
+      <p class="section-aside">Deaths per 100 crashes and mean severity are descriptive only. Click a column header to sort.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="categoryTableWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Comparisons</div>
+        <h2>Inside vs outside exported hotspots · by district</h2>
+      </div>
+      <p class="section-aside">Hotspot status uses the exported hotspot circles of each built year. The hotspot table ignores the hotspot filter; the district table ignores the district filter.</p>
+    </div>
+    <div class="research-grid-2">
+      <div class="table-card" id="hotspotCompareWrap"></div>
+      <div class="table-card" id="districtTableWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Raw field</div>
+        <h2>Original accident_type values</h2>
+      </div>
+      <p class="section-aside">Every distinct raw wording in the current selection with its classification, rule cue and basis. Mixed and unspecified values are shown exactly as recorded.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-toolbar">
+        <input type="search" id="rawSearch" class="research-input" placeholder="Search raw wording or category…" aria-label="Search raw accident_type values">
+        <label class="check-inline"><input type="checkbox" id="rawOnlyRule"> Only rule-classified values</label>
+        <span class="toolbar-note" id="rawCount"></span>
+      </div>
+      <div class="table-scroll" id="rawTableWrap"></div>
+    </div>
+  </section>
+
+  <div class="research-notes" id="typesNotes"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_types.js') }}"></script>
+{% endblock %}

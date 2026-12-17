@@ -1,0 +1,689 @@
+/* N1 Hotspot Lab — Research module 2: hotspots vs matched non-hotspot controls */
+(function () {
+  'use strict';
+
+  var R = window.N1Research;
+  var state = { data: null, seq: 0, ready: false, group: 'all' };
+
+  var GROUP_LABELS = {
+    road_geometry: 'Road geometry',
+    infrastructure: 'Infrastructure',
+    landcover: 'Land cover',
+    crash_burden: 'Crash history'
+  };
+
+  var CAT_LABELS = {
+    pedestrian: 'Pedestrian-related', head_on: 'Head-on', rear_end: 'Rear-end',
+    motorcycle: 'Motorcycle-related', sideswipe: 'Sideswipe / overtaking',
+    loss_of_control: 'Loss of control / overturning', run_off_road: 'Run-off-road',
+    other: 'Other / mixed / unspecified'
+  };
+  var CAT_COLORS = {
+    pedestrian: '#e2542c', head_on: '#146b5e', rear_end: '#d9a441', motorcycle: '#3f6d9e',
+    sideswipe: '#8d5b8c', loss_of_control: '#7a8f3a', run_off_road: '#b4553c', other: '#7c8580'
+  };
+
+  var AXIS = {
+    grid: { color: 'rgba(225,218,203,.7)' },
+    ticks: { color: '#6f7a74', font: { family: 'Inter', size: 10 } },
+    border: { color: '#d2c8b4' }
+  };
+
+  function el(id) { return document.getElementById(id); }
+  function show(node, on) { if (node) node.hidden = !on; }
+  function find(list, fn) { for (var i = 0; i < (list || []).length; i += 1) if (fn(list[i])) return list[i]; return null; }
+
+  function fmtVal(v) {
+    if (v === null || v === undefined || isNaN(Number(v))) return '—';
+    var n = Number(v);
+    return Math.abs(n - Math.round(n)) < 1e-9 ? R.fmtNum(n, 0) : R.fmtNum(n, 2);
+  }
+
+  function fmtP(p) {
+    if (p === null || p === undefined || isNaN(Number(p))) return '—';
+    p = Number(p);
+    if (p < 0.0001) return '<0.0001';
+    return p.toFixed(4);
+  }
+
+  function pCell(test) {
+    if (!test || !test.valid) return '<span class="muted">—</span>';
+    var p = Number(test.p);
+    var sig = p < 0.05;
+    return '<span class="p-val' + (sig ? ' is-sig' : '') + '">' + fmtP(p) + '</span>' +
+      (sig ? ' <span class="sig-tag">p&lt;0.05</span>' : '');
+  }
+
+  function params() {
+    return {
+      district: el('cDistrict') ? el('cDistrict').value : 'all',
+      section: el('cSection') ? el('cSection').value : 'all',
+      setting: el('cSetting') ? el('cSetting').value : 'all'
+    };
+  }
+
+  function initFilters(p) {
+    if (state.ready) return;
+    state.ready = true;
+    var o = p.options || {};
+    R.setOptions(el('cDistrict'), [{ value: 'all', label: 'All districts' }].concat(
+      (o.districts || []).map(function (d) { return { value: d, label: d }; })), 'all');
+    R.setOptions(el('cSection'), [{ value: 'all', label: 'All highway sections' }].concat(
+      (o.sections || []).map(function (s) { return { value: s.key, label: s.label }; })), 'all');
+    R.setOptions(el('cSetting'), [{ value: 'all', label: 'Urban and rural' }].concat(
+      (o.settings || []).map(function (s) { return { value: s.value, label: s.label }; })), 'all');
+  }
+
+  /* ------------------------------------------------------------ KPIs */
+  function renderKpis(p) {
+    var h = p.headline || {};
+    var cl = p.crash_level || {};
+    var cards;
+    if (p.available) {
+      cards = [
+        { label: 'Matched pairs in view', value: R.fmtNum(h.pairs_in_view), note: R.fmtNum(h.hotspot_sites_total) + ' hotspot sites · ' + R.fmtNum(h.control_sites_total) + ' controls' },
+        { label: 'Valid paired tests', value: R.fmtNum(h.valid_tests), note: R.fmtNum(h.significant_tests_p05) + ' with p < 0.05 (exploratory)', tone: 'accent' },
+        { label: 'Land-cover pairs', value: R.fmtNum(h.landcover_pairs_available) + ' / ' + R.fmtNum(h.pairs_in_view), note: 'Same segmentation model on both circles' },
+        { label: 'Crash-level crashes', value: R.fmtNum(h.crash_level_crashes), note: R.fmtNum(cl.excluded_untrusted || 0) + ' untrusted geocode(s) excluded' },
+        { label: 'OSM features available', value: R.fmtNum(h.mapped_features_total), note: 'Across the 12 infrastructure types' },
+        { label: 'Matching distance rule', value: R.fmtNum(h.match_km, 0) + ' km', note: 'Controls stay ≥2 km from any hotspot site' }
+      ];
+    } else {
+      cards = [
+        { label: 'Matched pairs in view', value: '0', note: 'Control sites unavailable' },
+        { label: 'Hotspot sites', value: R.fmtNum(h.hotspot_sites_total), note: 'From existing hotspot builds' },
+        { label: 'Crash-level crashes', value: R.fmtNum((cl.groups || []).reduce(function (a, g) { return a + Number(g.crashes || 0); }, 0)), note: 'Contrast still works without controls' },
+        { label: 'Valid paired tests', value: '—', note: 'Needs matched controls', tone: 'accent' },
+        { label: 'Land-cover pairs', value: '—', note: 'Needs matched controls' },
+        { label: 'Latest built year', value: R.esc(h.latest_year === null || h.latest_year === undefined ? '—' : h.latest_year), note: (h.available_years || []).join(', ') || 'No built years' }
+      ];
+    }
+    R.kpis(el('compareKpis'), cards);
+  }
+
+  /* ---------------------------------------------------------- alerts */
+  function renderAlerts(p) {
+    var box = el('compareAlerts');
+    var html = '';
+    if (!p.available) {
+      html += R.notice('warn', '<strong>Matched control sites are unavailable.</strong> ' + R.esc(p.reason || 'Run research_build_controls.py to build them.') +
+        ' The crash-level inside-vs-outside hotspot contrast below still works from the existing build outputs.');
+    } else {
+      var h = p.headline || {};
+      if (!h.pairs_in_view) html += R.notice('info', 'No matched pairs satisfy the current district / section / setting filters.');
+      if (h.pairs_in_view && h.landcover_pairs_available < h.pairs_in_view) {
+        html += R.notice('warn', 'Land-cover comparisons cover ' + h.landcover_pairs_available + ' of ' + h.pairs_in_view + ' pairs; missing control segmentation is reported as unavailable, never estimated.');
+      }
+      var notes = (p.notes || []);
+      if (notes.length) html += R.notice('info', '<strong>Exploratory design.</strong> ' + R.esc(notes[2] || notes[0]));
+    }
+    box.innerHTML = html;
+    var note = el('compareFilterNote');
+    if (note) note.textContent = 'Filters narrow the matched pairs and the crash-level contrast; controls are matched on district, section and setting, so filtering to one stratum leaves only its pairs.';
+  }
+
+  /* ------------------------------------------------------------- map */
+  function openPair(pairId) {
+    var p = state.data;
+    if (!p) return;
+    var pair = find(p.pairs, function (x) { return x.pair_id === pairId; });
+    if (!pair) return;
+    var types = (p.options || {}).infra_types || [];
+    function side(s, isHotspot) {
+      var rg = s.road_geometry || {};
+      var sd = s.setting_detail || {};
+      var facts = isHotspot ? (
+        R.popupRow('Status', R.esc(s.status_label || s.status || '—')) +
+        R.popupRow('Latest hotspot', s.latest_rank ? '#' + s.latest_rank + ' · ' + R.fmtNum(s.latest_crashes) + ' crashes' : 'Not ranked') +
+        R.popupRow('Peak hotspot', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—') +
+        R.popupRow('Circle radius', s.radius_m ? R.fmtM(s.radius_m) : '—')
+      ) : (
+        R.popupRow('Matched hotspot', R.esc(s.nearest_hotspot_site_id || '—')) +
+        R.popupRow('Nearest tracked hotspot', R.fmtKm(s.hotspot_min_distance_km, 2)) +
+        R.popupRow('District source', R.titleCase(s.district_source || '—')) +
+        R.popupRow('Distance to pair hotspot', R.fmtKm(s.separation_km, 2))
+      );
+      return '<div class="drawer-side">' +
+        '<h4><span class="site-dot ' + (isHotspot ? 'is-hot' : 'is-ctl') + '"></span>' + (isHotspot ? 'Hotspot site' : 'Matched control') + ' ' + R.esc(s.site_id) + '</h4>' +
+        '<p class="drawer-place">' + R.esc(s.name || '—') + '</p>' +
+        '<dl class="fact-list">' +
+        facts +
+        R.popupRow('District · section · setting', R.esc((pair.district || s.district || '—') + ' · ' + R.titleCase(pair.section || s.section) + ' · ' + R.titleCase(pair.setting || s.setting))) +
+        R.popupRow('Crashes within 1 km (all years)', R.fmtNum(s.area_crashes_all) + ' · ' + R.fmtNum(s.area_deaths_all) + ' deaths · ' + R.fmtNum(s.area_injuries_all) + ' injuries') +
+        R.popupRow('Road geometry', rg.status === 'ok'
+          ? R.fmtNum(rg.curvature_deg_per_km, 1) + '°/km curvature · ' + R.fmtNum(rg.sharp_turns_ge_30deg) + ' sharp turns · ' + R.fmtKm(rg.n1_length_km, 1) + ' N1 in 2 km'
+          : R.esc(rg.reason || 'unavailable')) +
+        '<div><dt>Infrastructure within 500 m</dt><dd>' + R.infraListHtml(s.infra, 500, types) + '</dd></div>' +
+        '<div><dt>Infrastructure within 1 km</dt><dd>' + R.infraListHtml(s.infra, 1000, types) + '</dd></div>' +
+        '</dl>' +
+        '<div class="drawer-sub"><h5>Land cover (circle)</h5>' + R.sharesHtml(s.landcover) + '</div>' +
+        '<p class="muted small">Urban/rural proxy: ' + R.fmtNum(sd.poi_500, 0) + ' mapped POI within 500 m ' +
+        (sd.poi_breakdown ? '(' + Object.keys(sd.poi_breakdown).filter(function (k) { return sd.poi_breakdown[k]; }).map(function (k) { return R.titleCase(k) + ' ' + sd.poi_breakdown[k]; }).join(', ') + ')' : '') + '</p>' +
+        '</div>';
+    }
+    var h = pair.hotspot, c = pair.control;
+    var body = '<div class="pair-drawer-head">' +
+      R.popupRow('Pair', R.esc(pair.pair_id) + ' · ' + R.fmtKm(pair.separation_km, 2) + ' apart') +
+      R.popupRow('Stratum', R.esc(pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting))) +
+      '</div>' +
+      '<div class="pair-drawer-grid">' + side(h, true) + side(c, false) + '</div>';
+    R.openDrawer({
+      kicker: 'Matched pair ' + pair.pair_id,
+      title: (h.name || h.site_id) + ' vs ' + (c.name || c.site_id),
+      subtitle: pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting),
+      html: body
+    });
+  }
+
+  function renderMap(p) {
+    var reg = R.getMap('compareMap');
+    if (!reg) return;
+    var m = p.map || {};
+    var layers = {};
+    var hots = L.layerGroup();
+    var ctls = L.layerGroup();
+    var links = L.layerGroup();
+    var crashes = L.layerGroup();
+
+    (m.links || []).forEach(function (lk) {
+      var line = L.polyline([[lk.h_lat, lk.h_lon], [lk.c_lat, lk.c_lon]], {
+        color: '#8a7c64', weight: 1.3, opacity: .55, dashArray: '4 5'
+      });
+      line.bindTooltip(R.esc(lk.pair_id + ' · ' + lk.separation_km + ' km'));
+      links.addLayer(line);
+    });
+    (m.controls || []).forEach(function (c) {
+      var mk = L.circleMarker([c.lat, c.lon], {
+        radius: 7, color: '#ffffff', weight: 2, fillColor: '#146b5e', fillOpacity: .95
+      });
+      mk.bindTooltip(R.esc(c.site_id + ' · ' + c.name), { direction: 'top' });
+      mk.on('click', function () { openPair(c.pair_id); });
+      ctls.addLayer(mk);
+    });
+    (m.hotspots || []).forEach(function (h) {
+      var mk = L.circleMarker([h.lat, h.lon], {
+        radius: 7, color: '#ffffff', weight: 2, fillColor: '#e2542c', fillOpacity: .95
+      });
+      mk.bindTooltip(R.esc(h.site_id + ' · ' + h.name), { direction: 'top' });
+      mk.on('click', function () { openPair(h.pair_id); });
+      hots.addLayer(mk);
+    });
+    (m.crashes || []).forEach(function (cr) {
+      var inside = cr.in_hotspot;
+      var dot = L.circleMarker([cr.lat, cr.lon], {
+        radius: inside ? 3.2 : 2.6, stroke: false,
+        fillColor: inside ? '#e2542c' : '#7c8580', fillOpacity: inside ? .62 : .42
+      });
+      dot.bindPopup('<div class="research-popup">' +
+        R.popupRow('Crash', R.esc(cr.category_label || cr.category)) +
+        R.popupRow('Year', R.esc(cr.year)) +
+        R.popupRow('District', R.esc(cr.district || '—')) +
+        R.popupRow('Deaths · Injuries', R.fmtNum(cr.deaths) + ' · ' + R.fmtNum(cr.injuries)) +
+        R.popupRow('Place', R.esc(cr.place || '—')) + '</div>');
+      crashes.addLayer(dot);
+    });
+
+    layers['Hotspot sites'] = hots;
+    layers['Matched controls'] = ctls;
+    layers['Pair links'] = links;
+    layers['Crash dots'] = crashes;
+    R.setMapLayers(reg, layers, ['Hotspot sites', 'Matched controls', 'Pair links', 'Crash dots']);
+
+    var coords = [];
+    (m.hotspots || []).forEach(function (h) { coords.push([h.lat, h.lon]); });
+    (m.controls || []).forEach(function (c) { coords.push([c.lat, c.lon]); });
+    if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+
+    // side pair list
+    var list = el('pairList');
+    var pairs = p.pairs || [];
+    if (el('pairListTitle')) el('pairListTitle').textContent = pairs.length + ' matched pair' + (pairs.length === 1 ? '' : 's');
+    if (el('pairListNote')) el('pairListNote').textContent = 'Click a pair to open both site profiles.';
+    list.innerHTML = pairs.length ? pairs.map(function (pr) {
+      var hs = pr.hotspot, ct = pr.control;
+      return '<li><button type="button" class="pair-item" data-pair="' + R.esc(pr.pair_id) + '">' +
+        '<span class="pair-badge">' + R.esc(pr.pair_id) + '</span>' +
+        '<span class="pair-copy"><strong>' + R.esc(hs.site_id + ' ' + (hs.name || '')) + '</strong>' +
+        '<span>vs ' + R.esc(ct.site_id + ' ' + (ct.name || '')) + '</span>' +
+        '<em>' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + ' · ' + R.fmtKm(pr.separation_km, 2) + ' apart</em></span>' +
+        '<span class="pair-arrow" aria-hidden="true">→</span></button></li>';
+    }).join('') : '<li class="muted small">No matched pairs in this view.</li>';
+  }
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('.pair-item') : null;
+    if (btn) openPair(btn.dataset.pair);
+  });
+
+  /* ---------------------------------------------------------- charts */
+  function destroyWithMessage(id, msg) {
+    R.destroyChart(id);
+    var canvas = el(id);
+    if (!canvas) return;
+    var wrap = canvas.parentElement;
+    if (wrap && !wrap.querySelector('.chart-fallback')) {
+      var fb = document.createElement('div');
+      fb.className = 'chart-fallback';
+      fb.textContent = msg;
+      wrap.appendChild(fb);
+    }
+  }
+
+  function renderCharts(p) {
+    if (!p.available) {
+      ['chartCompareInfra', 'chartCompareLandcover'].forEach(function (id) {
+        destroyWithMessage(id, 'Charts need matched controls. The crash-level chart below is drawn from existing builds.');
+      });
+      return;
+    }
+    var comps = p.comparisons || [];
+    var types = (p.options || {}).infra_types || [];
+
+    // Infrastructure medians at 500 m
+    var infra500 = types.map(function (t) {
+      return find(comps, function (c) { return c.key === 'infra_' + t.key + '_500m'; });
+    }).filter(Boolean);
+    if (!infra500.length || !infra500.some(function (c) { return c.n_available; })) {
+      destroyWithMessage('chartCompareInfra', 'Infrastructure snapshot unavailable for these pairs.');
+    } else {
+      R.mountChart('chartCompareInfra', function () {
+        return {
+          type: 'bar',
+          data: {
+            labels: infra500.map(function (c) { return c.short_label + (c.low_coverage ? ' †' : ''); }),
+            datasets: [
+              { label: 'Hotspot sites', data: infra500.map(function (c) { return (c.hotspot || {}).median; }), backgroundColor: '#e2542c', borderRadius: 3, barPercentage: .76, categoryPercentage: .72 },
+              { label: 'Matched controls', data: infra500.map(function (c) { return (c.control || {}).median; }), backgroundColor: '#146b5e', borderRadius: 3, barPercentage: .76, categoryPercentage: .72 }
+            ]
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { position: 'top', align: 'end', labels: { boxWidth: 9, boxHeight: 9, font: { family: 'Inter', size: 10.5 } } },
+              tooltip: Object.assign(R.tooltipStyle(), {
+                callbacks: {
+                  label: function (ctx) {
+                    var c = infra500[ctx.dataIndex] || {};
+                    return ' ' + ctx.dataset.label + ' median: ' + fmtVal(ctx.raw) + (c.low_coverage ? ' (low OSM coverage)' : '');
+                  }
+                }
+              })
+            },
+            scales: {
+              x: Object.assign({}, AXIS, { beginAtZero: true, ticks: Object.assign({}, AXIS.ticks, { precision: 0 }) }),
+              y: Object.assign({}, AXIS, { grid: { display: false } })
+            }
+          }
+        };
+      });
+    }
+
+    // Land cover medians
+    var lc = comps.filter(function (c) { return c.group === 'landcover'; });
+    if (!lc.length || !lc.some(function (c) { return c.n_available; })) {
+      destroyWithMessage('chartCompareLandcover', 'Control land-cover segmentation is unavailable for these pairs; nothing is estimated.');
+    } else {
+      R.mountChart('chartCompareLandcover', function () {
+        return {
+          type: 'bar',
+          data: {
+            labels: lc.map(function (c) { return c.label.replace('Built-up: ', '').replace('Vegetation: ', ''); }),
+            datasets: [
+              { label: 'Hotspot sites', data: lc.map(function (c) { return (c.hotspot || {}).median; }), backgroundColor: '#e2542c', borderRadius: 3, barPercentage: .76, categoryPercentage: .72 },
+              { label: 'Matched controls', data: lc.map(function (c) { return (c.control || {}).median; }), backgroundColor: '#146b5e', borderRadius: 3, barPercentage: .76, categoryPercentage: .72 }
+            ]
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { position: 'top', align: 'end', labels: { boxWidth: 9, boxHeight: 9, font: { family: 'Inter', size: 10.5 } } },
+              tooltip: Object.assign(R.tooltipStyle(), {
+                callbacks: {
+                  label: function (ctx) {
+                    return ' ' + ctx.dataset.label + ' median: ' + (ctx.raw === null || ctx.raw === undefined ? '—' : R.fmtPct(ctx.raw));
+                  }
+                }
+              })
+            },
+            scales: {
+              x: Object.assign({}, AXIS, { beginAtZero: true, ticks: Object.assign({}, AXIS.ticks, { callback: function (v) { return v + '%'; } }) }),
+              y: Object.assign({}, AXIS, { grid: { display: false } })
+            }
+          }
+        };
+      });
+    }
+  }
+
+  /* --------------------------------------------------------- tables */
+  function renderGroupChips(p) {
+    var box = el('groupChips');
+    if (!p.available) { box.innerHTML = ''; return; }
+    var counts = {};
+    (p.comparison_groups || []).forEach(function (g) { counts[g.key] = g.count; });
+    var items = [{ key: 'all', label: 'All metrics', count: (p.comparisons || []).length }].concat(
+      ['road_geometry', 'infrastructure', 'landcover', 'crash_burden'].map(function (k) {
+        return { key: k, label: GROUP_LABELS[k], count: counts[k] || 0 };
+      }));
+    box.innerHTML = items.map(function (it) {
+      return '<button type="button" class="group-chip' + (state.group === it.key ? ' is-active' : '') + '" data-group="' + it.key + '" role="tab" aria-selected="' + (state.group === it.key) + '">' +
+        R.esc(it.label) + ' <span class="tab-count">' + it.count + '</span></button>';
+    }).join('');
+  }
+
+  function renderComparisons() {
+    var p = state.data;
+    var wrap = el('comparisonsWrap');
+    if (!p) return;
+    if (!p.available) {
+      wrap.innerHTML = '<p class="muted table-empty">Paired comparisons need matched control sites. The crash-level contrast below is still available.</p>';
+      return;
+    }
+    var rows = (p.comparisons || []).filter(function (c) {
+      return state.group === 'all' || c.group === state.group;
+    });
+    if (!rows.length) {
+      wrap.innerHTML = '<p class="muted table-empty">No comparisons in this group for the current selection.</p>';
+      return;
+    }
+    var body = rows.map(function (c) {
+      var hs = c.hotspot || {}, cs = c.control || {};
+      var test = c.test || {};
+      var avail = R.availBadge(c.availability);
+      var extra = '';
+      if (c.availability === 'unavailable') extra = '<div class="cell-sub">' + R.esc(c.reason || test.reason || 'Unavailable') + '</div>';
+      else if (c.availability === 'partial') extra = '<div class="cell-sub">Partial: ' + R.fmtNum(c.n_available, 0) + ' of ' + R.fmtNum(c.n_pairs, 0) + ' pairs</div>';
+      else if (c.low_coverage) extra = '<div class="cell-sub cell-warn">Low OSM coverage</div>';
+      if (c.selection_related) extra += '<div class="cell-sub">Selection-related · descriptive</div>';
+      if (c.context_only) extra += '<div class="cell-sub cell-warn">Context only — coordinate construction artifact, not tested</div>';
+      if (!c.availability || c.availability === 'unavailable') {
+        return '<tr class="row-unavailable">' +
+          '<td><strong>' + R.esc(c.label) + '</strong><div class="cell-sub">' + R.esc(c.unit || '') + '</div></td>' +
+          '<td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>' +
+          '<td>' + avail + extra + '</td></tr>';
+      }
+      var unit = c.unit || '';
+      return '<tr>' +
+        '<td><strong>' + R.esc(c.label) + '</strong><div class="cell-sub">' + R.esc(unit) + (c.n_pairs ? ' · ' + R.fmtNum(c.n_available, 0) + ' of ' + R.fmtNum(c.n_pairs, 0) + ' pairs' : '') + '</div>' + (extra && (c.availability === 'measured' || c.availability === 'partial') ? extra : '') + '</td>' +
+        '<td class="num" data-sort-value="' + hs.median + '">' + fmtVal(hs.median) + ' <span class="muted">med</span><div class="cell-sub">mean ' + fmtVal(hs.mean) + '</div></td>' +
+        '<td class="num" data-sort-value="' + cs.median + '">' + fmtVal(cs.median) + ' <span class="muted">med</span><div class="cell-sub">mean ' + fmtVal(cs.mean) + '</div></td>' +
+        '<td class="num" data-sort-value="' + c.diff_median + '">' + fmtVal(c.diff_median) + (c.pct_diff_median !== null && c.pct_diff_median !== undefined ? ' <span class="muted">(' + (c.pct_diff_median > 0 ? '+' : '') + R.fmtNum(c.pct_diff_median, 1) + '%)</span>' : '') + '</td>' +
+        '<td class="num">' + R.fmtNum(c.hotspot_higher, 0) + ' / ' + R.fmtNum(c.hotspot_lower, 0) + ' / ' + R.fmtNum(c.ties, 0) + '<div class="cell-sub">H&gt;C · H&lt;C · tie</div></td>' +
+        '<td>' + pCell(test) + (!test.valid && test.reason ? '<div class="cell-sub">' + R.esc(test.reason) + '</div>' : '') + '</td>' +
+        '<td>' + avail + extra + '</td></tr>';
+    }).join('');
+    wrap.innerHTML = '<table class="data-table research-table" id="comparisonsTable"><thead><tr>' +
+      '<th scope="col">Metric</th><th scope="col" class="num">Hotspot median</th><th scope="col" class="num">Control median</th>' +
+      '<th scope="col" class="num">Difference (H − C)</th><th scope="col" class="num">Pairs H&gt;C / H&lt;C / tie</th>' +
+      '<th scope="col">Wilcoxon p</th><th scope="col">Availability</th></tr></thead><tbody>' + body + '</tbody></table>';
+  }
+
+  function renderPairsTable(p) {
+    var wrap = el('pairsWrap');
+    var rows = p.pairs || [];
+    if (!rows.length) {
+      wrap.innerHTML = '<p class="muted table-empty">' + (p.available ? 'No matched pairs satisfy the current filters.' : 'Matched control sites are unavailable.') + '</p>';
+      return;
+    }
+    var body = rows.map(function (pr) {
+      var h = pr.hotspot, c = pr.control;
+      var hg = h.road_geometry || {}, cg = c.road_geometry || {};
+      function infraTotal(side, key) {
+        var b = (side.infra || {})[String(key)] || {};
+        return ['flyover', 'foot_overbridge', 'uturn', 'bridge', 'toll_plaza', 'intersection', 'railway_crossing', 'bus_stop', 'market', 'school', 'fuel_station', 'commercial_area']
+          .reduce(function (a, k) { return a + Number(b[k] || 0); }, 0);
+      }
+      function lcBuilding(side) {
+        var lc = side.landcover || {};
+        if (lc.status !== 'ok') return null;
+        return (lc.shares || {}).building;
+      }
+      return '<tr class="clickable-row pair-row" data-pair="' + R.esc(pr.pair_id) + '" tabindex="0">' +
+        '<td><strong>' + R.esc(pr.pair_id) + '</strong></td>' +
+        '<td><strong>' + R.esc(h.site_id + ' ' + (h.name || '')) + '</strong><div class="cell-sub">' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + '</div></td>' +
+        '<td><span class="site-dot is-hot"></span><strong>' + R.esc(h.site_id) + '</strong><div class="cell-sub">' + R.esc(h.status_label || h.status || '') + ' · rank ' + (h.latest_rank || '—') + '</div></td>' +
+        '<td><span class="site-dot is-ctl"></span><strong>' + R.esc(c.site_id) + '</strong><div class="cell-sub">' + R.esc(c.district_source === 'nominatim' ? 'Nominatim district' : 'District estimate') + '</div></td>' +
+        '<td class="num">' + R.fmtKm(pr.separation_km, 2) + '</td>' +
+        '<td class="num">' + R.fmtNum(h.area_crashes_all) + ' / ' + R.fmtNum(c.area_crashes_all) + '</td>' +
+        '<td class="num">' + fmtVal(hg.curvature_deg_per_km) + ' / ' + fmtVal(cg.curvature_deg_per_km) + '</td>' +
+        '<td class="num">' + R.fmtNum(infraTotal(h, 500)) + ' / ' + R.fmtNum(infraTotal(c, 500)) + '</td>' +
+        '<td class="num">' + (lcBuilding(h) === null || lcBuilding(c) === null ? '—' : R.fmtPct(lcBuilding(h), 1) + ' / ' + R.fmtPct(lcBuilding(c), 1)) + '</td></tr>';
+    }).join('');
+    wrap.innerHTML = '<table class="data-table research-table" id="pairsTable"><thead><tr>' +
+      '<th scope="col">Pair</th><th scope="col">Location stratum</th><th scope="col">Hotspot site</th><th scope="col">Matched control</th>' +
+      '<th scope="col" class="num">Apart</th><th scope="col" class="num">Crashes 1 km (H / C)</th>' +
+      '<th scope="col" class="num">Curvature °/km (H / C)</th><th scope="col" class="num">Infra 500 m (H / C)</th>' +
+      '<th scope="col" class="num">Building % (H / C)</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<p class="table-hint muted small">Click any row for both site profiles.</p>';
+    wrap.querySelectorAll('.pair-row').forEach(function (row) {
+      row.addEventListener('click', function () { openPair(row.dataset.pair); });
+      row.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') openPair(row.dataset.pair); });
+    });
+  }
+
+  function renderStrata(p) {
+    var wrap = el('strataWrap');
+    var strata = p.strata || {};
+    var specs = [
+      { key: 'by_district', title: 'By district' },
+      { key: 'by_section', title: 'By highway section' },
+      { key: 'by_setting', title: 'By urban/rural setting' }
+    ];
+    wrap.innerHTML = specs.map(function (sp) {
+      var rows = strata[sp.key] || [];
+      var body = rows.map(function (r) {
+        var h = r.hotspot || {}, c = r.control || {};
+        return '<tr><td><strong>' + R.esc(r.label) + '</strong></td><td class="num">' + R.fmtNum(r.pairs) + '</td>' +
+          '<td class="num">' + fmtVal(h.area_crashes_median) + ' / ' + fmtVal(c.area_crashes_median) + '</td>' +
+          '<td class="num">' + fmtVal(h.curvature_median) + ' / ' + fmtVal(c.curvature_median) + '</td>' +
+          '<td class="num">' + fmtVal(h.infra_500_median) + ' / ' + fmtVal(c.infra_500_median) + '</td>' +
+          '<td class="num">' + (h.building_pct_median === null ? '—' : R.fmtPct(h.building_pct_median, 1)) + ' / ' + (c.building_pct_median === null ? '—' : R.fmtPct(c.building_pct_median, 1)) + '</td></tr>';
+      }).join('');
+      if (!body) body = '<tr><td colspan="6" class="muted">No pairs.</td></tr>';
+      return '<article class="research-panel strata-panel"><h3>' + R.esc(sp.title) + '</h3>' +
+        '<div class="table-scroll"><table class="data-table research-table strata-table"><thead><tr>' +
+        '<th scope="col">Stratum</th><th scope="col" class="num">Pairs</th><th scope="col" class="num">Crashes 1 km</th>' +
+        '<th scope="col" class="num">Curvature</th><th scope="col" class="num">Infra 500 m</th><th scope="col" class="num">Building %</th>' +
+        '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+        '<p class="muted small">Hotspot median / control median.</p></article>';
+    }).join('');
+  }
+
+  function renderUnavailable(p) {
+    var wrap = el('unavailableWrap');
+    var rows = p.unavailable_metrics || [];
+    var body = rows.map(function (u) {
+      return '<tr><td><strong>' + R.esc(u.label) + '</strong></td><td>' + R.esc(R.titleCase(u.group)) + '</td>' +
+        '<td>' + R.availBadge('unavailable') + '</td><td class="small muted">' + R.esc(u.reason) + '</td></tr>';
+    }).join('');
+    wrap.innerHTML = '<table class="data-table research-table"><thead><tr><th scope="col">Metric</th><th scope="col">Group</th>' +
+      '<th scope="col">Status</th><th scope="col">Why it is unavailable</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="4" class="muted">None listed.</td></tr>') + '</tbody></table>';
+  }
+
+  function renderMethod(p) {
+    var wrap = el('compareMethod');
+    var cm = p.controls_meta || {};
+    var m = cm.method || {};
+    var counts = cm.counts || {};
+    var notes = (p.notes || []).slice();
+    wrap.innerHTML = '<div class="eyebrow">Matching method</div><h3>How controls were selected</h3>' +
+      '<dl class="fact-list">' +
+      R.popupRow('Candidates', R.esc(m.candidate_source || '—')) +
+      R.popupRow('Exclusion', R.esc('At least ' + (cm.match_km !== undefined ? cm.match_km : (m.min_distance_to_hotspot_km || 2)) + ' km from every tracked hotspot site; controls at least ' + (m.min_separation_between_controls_km || 2) + ' km apart')) +
+      R.popupRow('Matching', R.esc(m.matching || '—')) +
+      R.popupRow('District source', R.esc(m.district_source || '—') + (cm.district_source_counts ? ' (' + Object.keys(cm.district_source_counts).map(function (k) { return k + ': ' + cm.district_source_counts[k]; }).join(', ') + ')' : '')) +
+      R.popupRow('Setting proxy', R.esc(m.setting_proxy || '—')) +
+      R.popupRow('Land cover', R.esc(m.landcover || '—') + (cm.landcover_status_counts ? ' (' + Object.keys(cm.landcover_status_counts).map(function (k) { return k + ': ' + cm.landcover_status_counts[k]; }).join(', ') + ')' : '')) +
+      R.popupRow('Generated', R.esc(R.fmtDate(cm.generated_at))) +
+      '</dl>' +
+      (notes.length ? '<ul class="research-note-list">' + notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>' : '');
+  }
+
+  /* --------------------------------------------------- crash-level */
+  function renderCrashLevel(p) {
+    var cl = p.crash_level || {};
+    var section = el('crashLevelSection');
+    show(section, true);
+    if (el('crashLevelNote')) el('crashLevelNote').textContent = cl.note || '';
+    var groups = cl.groups || [];
+    var gin = find(groups, function (g) { return g.key === 'in'; }) || { deaths: 0, injuries: 0, crashes: 0, deaths_per_100_crashes: 0, mean_severity: 0, fatal_crashes: 0, shares: {} };
+    var gout = find(groups, function (g) { return g.key === 'out'; }) || { deaths: 0, injuries: 0, crashes: 0, deaths_per_100_crashes: 0, mean_severity: 0, fatal_crashes: 0, shares: {} };
+    var tests = cl.tests || {};
+    R.kpis(el('crashLevelKpis'), [
+      { label: 'Crashes inside hotspot circles', value: R.fmtNum(gin.crashes), note: R.fmtNum(gin.deaths) + ' deaths · ' + R.fmtNum(gin.injuries) + ' injuries' },
+      { label: 'Crashes outside hotspot circles', value: R.fmtNum(gout.crashes), note: R.fmtNum(gout.deaths) + ' deaths · ' + R.fmtNum(gout.injuries) + ' injuries' },
+      { label: 'Deaths per 100 — inside', value: R.fmtNum(gin.deaths_per_100_crashes, 1), note: 'Mean severity ' + R.fmtNum(gin.mean_severity, 2), tone: 'accent' },
+      { label: 'Deaths per 100 — outside', value: R.fmtNum(gout.deaths_per_100_crashes, 1), note: 'Mean severity ' + R.fmtNum(gout.mean_severity, 2) },
+      { label: 'Deaths per crash difference', html: pCell(tests.deaths_per_crash), note: 'Mann–Whitney U, two-sided' },
+      { label: 'Severity difference', html: pCell(tests.severity), note: 'Mann–Whitney U on mean severity' }
+    ]);
+
+    // groups table
+    var gbody = groups.map(function (g) {
+      return '<tr><td>' + (g.key === 'in' ? '<span class="site-dot is-hot"></span>' : '<span class="site-dot is-ctl"></span>') + '<strong>' + R.esc(g.label) + '</strong></td>' +
+        '<td class="num">' + R.fmtNum(g.crashes) + '</td><td class="num">' + R.fmtNum(g.deaths) + '</td><td class="num">' + R.fmtNum(g.injuries) + '</td>' +
+        '<td class="num">' + R.fmtNum(g.fatal_crashes) + '</td><td class="num">' + R.fmtNum(g.deaths_per_100_crashes, 1) + '</td>' +
+        '<td class="num">' + R.fmtNum(g.injuries_per_100_crashes, 1) + '</td><td class="num">' + R.fmtNum(g.mean_severity, 2) + '</td></tr>';
+    }).join('');
+    el('crashGroupsWrap').innerHTML = '<div class="table-scroll"><table class="data-table research-table"><thead><tr>' +
+      '<th scope="col">Group</th><th scope="col" class="num">Crashes</th><th scope="col" class="num">Deaths</th><th scope="col" class="num">Injuries</th>' +
+      '<th scope="col" class="num">Fatal crashes</th><th scope="col" class="num">Deaths / 100</th><th scope="col" class="num">Injuries / 100</th>' +
+      '<th scope="col" class="num">Mean severity</th></tr></thead><tbody>' + gbody + '</tbody></table></div>';
+
+    // tests panel
+    var testDefs = [
+      { key: 'category_mix', label: 'Accident-type mix (inside vs outside)' },
+      { key: 'deaths_per_crash', label: 'Deaths per crash (inside vs outside)' },
+      { key: 'severity', label: 'Crash severity score (inside vs outside)' }
+    ];
+    el('crashTestsWrap').innerHTML = '<div class="eyebrow">Statistical tests</div><h3>Inside vs outside exported circles</h3>' +
+      testDefs.map(function (td) {
+        var t = tests[td.key] || {};
+        var stat = '';
+        if (t.valid) {
+          if (td.key === 'category_mix') stat = 'χ² = ' + R.fmtNum(t.chi2, 2) + ' · df ' + R.fmtNum(t.dof) + ' · p = ' + fmtP(t.p) + (t.expected_lt_5_pct !== undefined ? ' · ' + R.fmtNum(t.expected_lt_5_pct, 1) + '% cells expected &lt; 5' : '');
+          else stat = (t.test || 'Mann–Whitney U') + ' · statistic ' + R.fmtNum(t.statistic, 1) + ' · p = ' + fmtP(t.p);
+        } else {
+          stat = t.reason || 'Not enough data for this test.';
+        }
+        return '<div class="test-row"><div><strong>' + R.esc(td.label) + '</strong><div class="cell-sub">' + R.esc(t.test || (td.key === 'category_mix' ? 'Chi-square test of independence' : 'Mann–Whitney U (two-sided)')) + '</div></div>' +
+          '<div class="test-result">' + (t.valid ? stat : '<span class="muted">' + R.esc(stat) + '</span>') + (t.valid && t.p < 0.05 ? ' <span class="sig-tag">p&lt;0.05</span>' : '') + '</div></div>';
+      }).join('') +
+      '<p class="muted small">These tests are exploratory and describe crashes inside vs outside exported hotspot circles. They are not adjusted for exposure, road type or selection into the hotspot list.</p>';
+
+    // chart of mixes
+    if (!gin.crashes || !gout.crashes) {
+      destroyWithMessage('chartCrashMix', 'Need crashes inside and outside hotspot circles to draw the mix chart.');
+    } else {
+      var cats = (((p.options || {}).categories) || []);
+      if (!cats.length) {
+        cats = Object.keys(gin.shares || {}).map(function (k) {
+          return { key: k, label: CAT_LABELS[k] || R.titleCase(k), color: CAT_COLORS[k] || '#7c8580' };
+        });
+      }
+      R.mountChart('chartCrashMix', function () {
+        return {
+          type: 'bar',
+          data: {
+            labels: [['Inside exported', 'hotspot circles'], ['Outside exported', 'hotspot circles']],
+            datasets: cats.map(function (c) {
+              return {
+                label: c.label, backgroundColor: c.color, stack: 'mix', barPercentage: .62, categoryPercentage: .7,
+                data: [Number((gin.shares || {})[c.key] || 0), Number((gout.shares || {})[c.key] || 0)]
+              };
+            })
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { position: 'bottom', labels: { boxWidth: 9, boxHeight: 9, padding: 8, font: { family: 'Inter', size: 9.5 } } },
+              tooltip: Object.assign(R.tooltipStyle(), {
+                mode: 'index', intersect: false,
+                callbacks: { label: function (ctx) { return ctx.raw ? ' ' + ctx.dataset.label + ': ' + R.fmtPct(ctx.raw) : null; } }
+              })
+            },
+            scales: {
+              x: Object.assign({}, AXIS, { stacked: true, min: 0, max: 100, ticks: Object.assign({}, AXIS.ticks, { callback: function (v) { return v + '%'; } }) }),
+              y: Object.assign({}, AXIS, { stacked: true, grid: { display: false } })
+            }
+          }
+        };
+      });
+    }
+  }
+
+  function renderNotes(p) {
+    var notes = (p.notes || []).slice();
+    (p.unavailable_metrics || []).slice(0, 1).forEach(function () { /* already listed in unavailable table */ });
+    var cm = p.controls_meta || {};
+    (cm.notes || []).forEach(function (n) { if (notes.indexOf(n) < 0) notes.push(n); });
+    el('compareNotes').innerHTML = notes.map(function (n) {
+      return '<div class="research-note"><span class="note-dot"></span><p>' + R.esc(n) + '</p></div>';
+    }).join('');
+  }
+
+  function render(p) {
+    state.data = p;
+    renderAlerts(p);
+    renderKpis(p);
+    renderMethod(p);
+    renderGroupChips(p);
+    renderComparisons();
+    renderPairsTable(p);
+    renderStrata(p);
+    renderUnavailable(p);
+    renderCharts(p);
+    renderCrashLevel(p);
+    renderNotes(p);
+    if (p.available) renderMap(p);
+    show(el('compareMain'), !!p.available);
+  }
+
+  function load() {
+    var seq = ++state.seq;
+    var loading = el('compareLoading');
+    var errEl = el('compareError');
+    var content = el('compareContent');
+    show(errEl, false);
+    if (!state.data) show(loading, true);
+    R.api('/api/research/hotspots-vs-controls', params()).then(function (data) {
+      if (seq !== state.seq) return;
+      initFilters(data);
+      show(loading, false);
+      show(content, true);
+      render(data);
+      R.invalidate('compareMap');
+    }).catch(function (err) {
+      if (seq !== state.seq) return;
+      show(loading, false);
+      if (!state.data) show(content, false);
+      errEl.innerHTML = '<strong>Could not load the hotspot-vs-control comparison.</strong> ' + R.esc(err && err.message ? err.message : err);
+      show(errEl, true);
+    });
+  }
+
+  function bind() {
+    ['cDistrict', 'cSection', 'cSetting'].forEach(function (id) {
+      var node = el(id);
+      if (node) node.addEventListener('change', load);
+    });
+    var reset = el('cReset');
+    if (reset) reset.addEventListener('click', function () {
+      ['cDistrict', 'cSection', 'cSetting'].forEach(function (id) {
+        var node = el(id);
+        if (node) node.value = 'all';
+      });
+      load();
+    });
+    var chips = el('groupChips');
+    if (chips) chips.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.group-chip') : null;
+      if (!b) return;
+      state.group = b.dataset.group;
+      renderGroupChips(state.data);
+      renderComparisons();
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () { bind(); load(); });
+})();

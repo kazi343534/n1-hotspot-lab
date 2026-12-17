@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Research hub — N1 Hotspot Lab{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span><span>Research</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>Research hub</h1>
+      <span class="pill pill-soft">2015–2026</span>
+    </div>
+    <p class="page-sub">
+      Four research modules built on the existing crash datasets, hotspot builds and satellite
+      land-cover outputs — without changing any stored dataset or replacing an existing page.
+    </p>
+  </div>
+  <div class="head-actions">
+    <a href="{{ url_for('research_types_page') }}" class="btn btn-primary btn-sm">Open accident types</a>
+  </div>
+</div>
+
+{% include "research_nav.html" %}
+
+<div id="hubLoading" class="research-loading">
+  <span class="spinner spinner-lg"></span>
+  <p>Loading research overview…</p>
+</div>
+
+<div id="hubError" class="research-alert is-danger" hidden></div>
+
+<div id="hubContent" hidden>
+  <div id="hubCoverage"></div>
+
+  <section class="research-stats" id="hubKpis" aria-label="Data quality summary"></section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">The four modules</div>
+        <h2>Research capabilities</h2>
+      </div>
+      <p class="section-aside">Each module can be filtered and drilled into on its own page. All four read the same trusted crash records.</p>
+    </div>
+    <div class="module-grid" id="hubModules"></div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Year coverage</div>
+        <h2>What data exists for 2015–2026</h2>
+      </div>
+      <p class="section-aside">Years without a built dataset are shown as “No data” everywhere in the research suite. They are never estimated or filled.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll">
+        <table class="data-table" id="yearCatalogTable">
+          <thead>
+            <tr>
+              <th scope="col">Year</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">Crashes</th>
+              <th scope="col" class="num">Deaths</th>
+              <th scope="col" class="num">Injuries</th>
+              <th scope="col" class="num">Hotspots exported</th>
+              <th scope="col" class="num">Trusted geocodes</th>
+              <th scope="col">Sources</th>
+            </tr>
+          </thead>
+          <tbody id="yearCatalogBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Provenance &amp; rules</div>
+        <h2>Sources, spatial rules and limitations</h2>
+      </div>
+    </div>
+    <div class="research-grid-2">
+      <article class="research-panel" id="hubSources"></article>
+      <article class="research-panel" id="hubRules"></article>
+    </div>
+    <div class="research-notes" id="hubNotes"></div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_hub.js') }}"></script>
+{% endblock %}

@@ -72,6 +72,13 @@ GITHUB = GitHubStore()
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
+
+# The four research modules add their pages and JSON APIs without touching the
+# existing upload/build/compare routes or stored datasets.
+from research_routes import init_research as _init_research  # noqa: E402
+
+_init_research(app, DATA)
+
 app.jinja_env.filters["nice"] = lambda n: f"{int(n):,}" if n is not None else "—"
 
 

@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}Year-by-year hotspot change — N1 Hotspot Lab{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span>
+      <a href="{{ url_for('research_hub_page') }}">Research</a><span>/</span><span>Hotspot change</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>Year-by-year hotspot change</h1>
+      <span class="pill pill-soft">Module 3</span>
+    </div>
+    <p class="page-sub">
+      Hotspots are matched across years by coordinates, ranked year by year and classified as persistent,
+      declining, emerging or disappeared from the top list — always read next to actual crash counts,
+      because leaving a top-5 list is not proof of safety.
+    </p>
+  </div>
+</div>
+
+{% include "research_nav.html" %}
+
+<form class="research-filters" id="trendsFilters" autocomplete="off">
+  <label class="filter-field">
+    <span>Focus year</span>
+    <select id="tYear" name="year"></select>
+  </label>
+  <label class="filter-field">
+    <span>Status (latest year)</span>
+    <select id="tStatus" name="status"></select>
+  </label>
+  <label class="filter-field">
+    <span>District</span>
+    <select id="tDistrict" name="district"></select>
+  </label>
+  <label class="filter-field">
+    <span>Highway section</span>
+    <select id="tSection" name="section"></select>
+  </label>
+  <label class="filter-field">
+    <span>Show</span>
+    <select id="tOnly" name="only"></select>
+  </label>
+  <div class="filter-actions">
+    <button type="button" class="btn btn-ghost btn-sm" id="tReset">Reset filters</button>
+  </div>
+  <p class="filter-note" id="trendsFilterNote"></p>
+</form>
+
+<div id="trendsLoading" class="research-loading">
+  <span class="spinner spinner-lg"></span>
+  <p>Matching hotspots across years…</p>
+</div>
+
+<div id="trendsError" class="research-alert is-danger" hidden></div>
+<div id="trendsAlerts"></div>
+
+<div id="trendsContent" hidden>
+  <section class="research-stats" id="trendsKpis" aria-label="Hotspot change headline"></section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Yearly ranking</div>
+        <h2 id="focusTitle">Hotspots in the focus year</h2>
+      </div>
+      <p class="section-aside" id="focusAside"></p>
+    </div>
+    <div id="focusRankingWrap"></div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Map of tracked sites</div>
+        <h2>Status at the latest available year</h2>
+      </div>
+      <p class="section-aside">Circle colour shows the site status; the white ring is the site’s latest hotspot radius. Click any site for its full 2015–2026 profile.</p>
+    </div>
+    <div class="map-layout research-map-layout">
+      <div class="map-frame research-map" id="trendsMap"></div>
+      <aside class="side-card">
+        <div class="side-card-head">
+          <div class="eyebrow">Sites</div>
+          <h3 id="statusListTitle">Tracked sites</h3>
+          <p class="muted small">Click a site to open its profile.</p>
+        </div>
+        <ul class="hotspot-list site-list" id="statusList"></ul>
+      </aside>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Trends</div>
+        <h2>Tracked area vs the whole highway</h2>
+      </div>
+      <p class="section-aside">The tracked area is every trusted crash within 1 km of any site in the current filter. Year filter is not applied to these charts.</p>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Tracked-area crashes vs all N1 crashes</h3><p>Crashes per year, missing years shown as gaps</p></div>
+          <span class="chart-tag">2023 has no data</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chartTrackedVsN1"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Status of tracked sites</h3><p>At the latest available year, current filter</p></div>
+        </div>
+        <div class="chart-wrap"><canvas id="chartStatusMix"></canvas></div>
+      </article>
+    </div>
+    <article class="chart-card">
+      <div class="chart-card-head">
+        <div><h3>Accident types in the tracked area by year</h3><p>Unique trusted crashes within 1 km of the filtered sites, stacked by category</p></div>
+        <span class="chart-tag">Stacked counts</span>
+      </div>
+      <div class="chart-wrap chart-wrap-lg"><canvas id="chartTrackedCats"></canvas></div>
+    </article>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Location × year matrix</div>
+        <h2>Every site, every year 2015–2026</h2>
+      </div>
+      <p class="section-aside">Cells show hotspot crash count with rank (and area crashes in the tooltip). Grey cells mean the site was not a ranked hotspot that year; striped cells mean no built data exists for that year.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="matrixWrap"></div>
+      <div class="heat-legend" id="matrixLegend"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Yearly rankings</div>
+        <h2>Top hotspots in each built year</h2>
+      </div>
+      <p class="section-aside">The full exported ranking for each year with data. Click a site name for its profile.</p>
+    </div>
+    <div class="year-rank-grid" id="yearlyRankingsWrap"></div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Definitions</div>
+        <h2>How status is assigned</h2>
+      </div>
+      <p class="section-aside">Status is evaluated at the latest available year using each site’s peak hotspot crashes. It is a ranking outcome, not a safety verdict.</p>
+    </div>
+    <div class="status-def-grid" id="statusDefsWrap"></div>
+  </section>
+
+  <div class="research-notes" id="trendsNotes"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_trends.js') }}"></script>
+{% endblock %}

@@ -305,6 +305,188 @@ files), totals will double-count those years.
 
 ---
 
+## Research suite (2015–2026)
+
+**Research** in the top navigation opens a hub and four research modules that
+sit alongside the existing pages. They are read-only over the archive: nothing
+here changes `datasets.json`, a dataset folder, an output CSV or an original
+field, and no existing page or route is replaced. The modules are computed on
+request from each dataset's `outputs/n1_events_clean.csv` and
+`outputs/build.json`, the cached hotspot / land-cover results, the N1
+centreline cache, and two research snapshots under `data/research/`.
+
+| Page | API | Module |
+| --- | --- | --- |
+| `/research` | `/api/research/overview` | Coverage and data-quality hub: 12-year catalog, module cards, source status, rules, crash/site/feature counts |
+| `/research/accident-types` | `/api/research/accident-types` (`year`, `district`, `category`, `hotspot`) | 1 — rule-based accident-type classification |
+| `/research/hotspots-vs-controls` | `/api/research/hotspots-vs-controls` (`district`, `section`, `setting`) | 2 — hotspot sites vs matched non-hotspot N1 controls |
+| `/research/hotspot-trends` | `/api/research/hotspot-trends` (`year`, `status`, `district`, `section`, `only`) | 3 — year-by-year hotspot change and ranking |
+| `/research/infrastructure` | `/api/research/infrastructure` (`year`, `district`, `category`, `hotspot`, `infra`, `threshold`) | 4 — accident type and road-infrastructure associations |
+
+The window is 2015–2026, but a year only has content when a dataset for it has
+been built. The seeded store has 2015–2019; **2020–2026 are shown as explicit
+gaps (“No built dataset”), never estimated or interpolated.**
+
+### 1. Accident-type classification
+
+Every crash's original `accident_type` text is preserved and classified by
+fixed, explainable rules into eight categories: pedestrian-related, head-on,
+rear-end, motorcycle-related, sideswipe/overtaking, loss of control/overturning,
+run-off-road, and other/mixed/unspecified. Ambiguous wording is not guessed:
+conflicting mechanism cues, generic collision wording, and missing values go to
+“other” with the reason recorded. In the current 2015–2019 build, 211 of 423
+crashes (49.9%) carry a clear mechanism cue; 212 are other (7 mixed, 205
+unspecified). The page shows raw wording, classification, cues/reasons, counts
+and percentages, severity by category, 2015–2026 trend, district comparison,
+and a searchable/sortable raw-value table. Filters: year, district, category,
+hotspot status.
+
+### 2. Hotspots vs matched non-hotspot controls
+
+Each of the 22 tracked hotspot sites (`S01`–`S22`) is matched 1:1 to a
+non-hotspot N1 control (`C01`–`C22`) in `data/research/control_sites.json` on
+the same district, highway section and urban/rural OSM proxy. Controls are
+resampled N1 centreline points more than 2 km from every hotspot and at least
+2 km from one another; 21 district labels come from cached Nominatim reverse
+geocoding and 1 is a flagged nearest-crash estimate. The module compares 53
+metrics — 4 road-geometry, 36 infrastructure (12 types × 250/500/1000 m), 9
+land-cover shares, 4 crash-burden figures — with paired two-sided Wilcoxon
+tests. 34 comparisons are valid and 14 have p < 0.05 (`n1_nearest_m` is shown
+as context only because hotspot coordinates are crash centroids while controls
+lie on the centreline; area-crash counts are marked selection-related). Example
+findings with n = 22: higher mapped building share (median 7.8% vs 3.3%,
+p = 0.014), lower cropland (18.2% vs 40.0%, p = 0.0013), and more markets
+within 250 m (p = 0.002). Crash-level contrast uses 419 trusted-geocode crashes:
+174 inside exported hotspot sites vs 245 outside (242.0 vs 182.9 deaths per
+100 crashes, Wilcoxon p = 0.0008). Road width, median width, traffic volume and
+speed limits are **not available** and are listed explicitly as unavailable
+rather than estimated.
+
+### 3. Year-by-year hotspot change and ranking
+
+Hotspot rows are matched across years within 1 km into 22 sites, keeping at
+most one row per site per year. A site's status is computed at the latest
+available year from its presence in the exported top list and its hotspot
+crash count versus its peak. In the 2015–2019 build: 5, 7, 7, 7 and 7 hotspots
+per year; at the latest year 2019, 1 site is persistent, 2 declining, 4
+emerging (S10, S14, S15, S18) and 15 disappeared. Comparing the 2019 and 2018
+rankings, S10, S14, S15 and S18 are new and S02, S03, S09 and S19 dropped out.
+The tracked 1 km area around all sites held 52 of the 99 N1 crashes in 2019
+(52.5%). The page includes yearly rankings for all 12 years (7 as “No built
+dataset”), a Location × Year matrix, a tracked-versus-N1 trend, status
+definitions and a click-through site profile drawer (yearly table, area vs
+hotspot chart, land cover, infrastructure, road geometry, crash categories).
+**“Disappeared” only means the site is not in the latest exported top list; it
+is not proof of safety**, and the site's real 1 km area crash counts stay
+visible.
+
+### 4. Accident type and road-infrastructure relationships
+
+A dated OpenStreetMap snapshot (`data/research/infrastructure_osm.json`, built
+from the Geofabrik Bangladesh PBF) contributes 4,144 mapped features in the
+corridor: 3,707 across 12 infrastructure types plus 437 residential/place
+context points for the urban proxy. For every trusted crash, straight-line
+distance to the nearest mapped feature of each type is computed; the page
+uses thresholds of 100 m, 250 m, 500 m and 1 km. Spatial statistics use the
+419 crashes with trusted geocodes (4 untrusted records are excluded and shown
+as excluded). Default view: market within 500 m holds 250 of 419 crashes
+(59.7%, 508 deaths, 767 injuries); its category mix difference is not
+significant (chi-square 9.84, p = 0.13). Median nearest distance is 0.36 km for
+markets, 0.38 km for bus stops, 0.73 km for bridges and 8.02 km for railway
+crossings. The page has an infrastructure table across all four thresholds,
+category/district/hotspot breakdowns, 2015–2026 trend, Leaflet map of crashes
+and selected features, and low-coverage warnings. **Everything here is a
+spatial association, not a causal effect.** Low-coverage types (U-turns,
+commercial areas, intersections, markets) are flagged because OSM mapping is
+partial.
+
+### Shared rules and reused components
+
+- **Shared spatial constants** in `research_analysis.py`: 1 km site match and
+  1 km site-area radius; 250/500/1000 m infrastructure catchments; 100/250/500/1000 m
+  crash-distance thresholds; highway sections north ≥ 23.25°N, central
+  22.90–23.25°N, south < 22.90°N; urban if at least 3 mapped school / market /
+  bus stop / fuel station / commercial points lie within 500 m, otherwise
+  rural (an OSM proxy, not an administrative classification).
+- **Reused existing pieces, not rebuilt:** the existing Flask app, dataset
+  store and build outputs (`n1_events_clean.csv`, `build.json`), hotspot sites
+  and their cached land-cover segmentation, `road_cache_N1.json`, the base
+  layout/nav/footer and design tokens in `static/css/style.css`, shared
+  `N1.escapeHtml`/formatting helpers from `app.js`, and the existing Chart.js
+  and Leaflet includes in `base.html`. New shared front-end helpers live in
+  `static/js/research_common.js`; each module has its own page template, JS
+  file and `/api/research/...` endpoint. `scipy` (already in
+  `requirements.txt`) runs the paired tests; Pyosmium is only needed to
+  regenerate the OSM snapshot.
+- **Consistency and honesty rules:** crash-level and location-level figures
+  are kept separate; counts are never fabricated, missing years and missing
+  files produce explicit “No built dataset” / “unavailable” messages; original
+  raw values stay intact; identical-model land cover is compared for controls;
+  untrusted geocodes never enter spatial calculations.
+
+### Regenerating the research snapshots
+
+`data/` is gitignored, so these runtime files are built locally (or by your
+deployment) rather than committed:
+
+```bash
+# 1) OSM infrastructure snapshot -> data/research/infrastructure_osm.json
+#    Needs `python -m pip install osmium`; downloads the Geofabrik Bangladesh
+#    extract unless --pbf points to a local copy.
+../n1env/bin/python3 research_osm_fetch.py
+# or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-latest.osm.pbf
+
+# 2) Matched control sites -> data/research/control_sites.json (+ caches)
+#    Reads road_cache_N1.json, the OSM snapshot and existing hotspot land cover;
+#    uses cached Nominatim responses and cached control segmentation.
+../n1env/bin/python3 research_build_controls.py
+#    Flags: --no-landcover (skip segmentation), --force-geocode,
+#           --landcover-limit N, --geocode-delay SECONDS
+```
+
+If either snapshot is missing the research pages still load and explain what
+is unavailable: Module 2 keeps the crash-level in/out contrast with empty
+pair tables, Module 4 reports the infrastructure snapshot unavailable, and the
+hub shows the source status.
+
+### Tests
+
+```bash
+../n1env/bin/python3 -m unittest tests.test_research -v
+```
+
+34 `unittest` tests cover the classifier rules and cache safety, clustering,
+status rules, synthetic and production control-matching constraints, all four
+module payloads and filters, the hub, strict JSON responses, all five research
+pages/APIs and the existing pages/routes/assets. Pure rule tests always run;
+production-data tests skip cleanly when `data/` is absent.
+
+### Data limitations
+
+- The production store has built datasets for **2015–2019 only**; 2020–2026
+  are explicit gaps. `sample_data/n1_2012_2026_snapshot.csv` is for temporary
+  tests and is never loaded as production data.
+- Four of 423 crash records lack trusted geocodes and are excluded from all
+  spatial work (F2 crash-level, F3 area counts, F4); they remain in F1's
+  aspatial classification totals. Deduplication removed 0 records in the
+  current build.
+- The OSM infrastructure snapshot is a single dated extract with partial
+  coverage; U-turns, commercial areas, intersections and markets are
+  low-coverage types and counts are minimum mapped counts, not a complete
+  inventory. Road width, median width, traffic volume and speed limits are not
+  available in the source data.
+- Urban/rural setting is an OSM POI proxy; land-cover shares come from a
+  pretrained segmentation model, not ground survey; the N1 land cover is
+  inferred.
+- Module 2 has only 22 matched pairs and paired tests are exploratory; the
+  hotspot/control comparison is an observational contrast, not a causal
+  evaluation. Module 4 reports spatial associations only.
+- Hotspot status labels (“persistent”, “declining”, “emerging”,
+  “disappeared”) describe presence in the exported top lists and hotspot crash
+  counts; they do not prove that a location is safe or unsafe.
+
+---
+
 ## Outputs
 
 Each build writes the same files as the original agent into
@@ -347,17 +529,24 @@ n1_hotspot_web/
 ├── historical_imagery.py  year → Esri Wayback release + tile coverage check
 ├── satellite_segmentation.py  optional OpenEarthMap land-cover model + CLI
 ├── github_store.py      restore/save dataset zips in a GitHub Release
+├── research_analysis.py  research suite rules + payloads (modules 1–4, hub)
+├── research_routes.py   read-only research pages + /api/research/* routes
+├── research_osm_fetch.py  Geofabrik OSM PBF → infrastructure snapshot
+├── research_build_controls.py  matched non-hotspot N1 control sites
+├── tests/
+│   └── test_research.py unittest suite for the research suite
 ├── wsgi.py              production entry point for Gunicorn / Render
 ├── render.yaml          free Render web service blueprint
 ├── road_cache_N1.json   cached OpenStreetMap N1 centreline (optional snapping)
 ├── sample_data/
 │   ├── n1_2015_2016.csv
 │   └── n1_2012_2026_snapshot.csv
-├── templates/           Jinja pages (overview, year, compare, upload)
-├── static/              CSS, JS, favicon
+├── templates/           Jinja pages (overview, year, compare, upload, research_*)
+├── static/              CSS, JS (app, compare, research_*), favicon
 ├── data/
 │   ├── datasets.json    dataset index
 │   ├── datasets/        per-dataset source + outputs
+│   ├── research/        OSM infrastructure, matched controls, caches
 │   ├── tile_cache/      downloaded Esri satellite tiles
 │   ├── tmp/             transient uploads
 │   └── app.log

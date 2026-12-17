@@ -25,6 +25,7 @@
     <nav class="main-nav" aria-label="Main navigation">
       <a href="{{ url_for('index') }}" class="{{ 'is-active' if active == 'overview' }}">Overview</a>
       <a href="{{ url_for('compare_page') }}" class="{{ 'is-active' if active == 'compare' }}">Compare</a>
+      <a href="{{ url_for('research_hub_page') }}" class="{{ 'is-active' if active == 'research' }}">Research</a>
       <a href="{{ url_for('upload_page') }}" class="{{ 'is-active' if active == 'upload' }}">Upload</a>
     </nav>
     <div class="nav-actions">

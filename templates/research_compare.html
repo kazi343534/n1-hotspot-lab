@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Hotspots vs matched controls — N1 Hotspot Lab{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ url_for('index') }}">Overview</a><span>/</span>
+      <a href="{{ url_for('research_hub_page') }}">Research</a><span>/</span><span>Hotspots vs controls</span>
+    </nav>
+    <div class="head-title-row">
+      <h1>Hotspots vs matched controls</h1>
+      <span class="pill pill-soft">Module 2</span>
+    </div>
+    <p class="page-sub">
+      Each tracked hotspot site is paired 1:1 with a non-hotspot N1 control in the same district,
+      highway section and urban/rural setting. Compare road geometry, mapped infrastructure,
+      satellite land cover and crash history — and see clearly what is not measured.
+    </p>
+  </div>
+</div>
+
+{% include "research_nav.html" %}
+
+<form class="research-filters" id="compareFilters" autocomplete="off">
+  <label class="filter-field">
+    <span>District</span>
+    <select id="cDistrict" name="district"></select>
+  </label>
+  <label class="filter-field">
+    <span>Highway section</span>
+    <select id="cSection" name="section"></select>
+  </label>
+  <label class="filter-field">
+    <span>Setting (OSM proxy)</span>
+    <select id="cSetting" name="setting"></select>
+  </label>
+  <div class="filter-actions">
+    <button type="button" class="btn btn-ghost btn-sm" id="cReset">Reset filters</button>
+  </div>
+  <p class="filter-note" id="compareFilterNote"></p>
+</form>
+
+<div id="compareLoading" class="research-loading">
+  <span class="spinner spinner-lg"></span>
+  <p>Loading matched pairs and comparisons…</p>
+</div>
+
+<div id="compareError" class="research-alert is-danger" hidden></div>
+<div id="compareAlerts"></div>
+
+<div id="compareContent" hidden>
+  <section class="research-stats" id="compareKpis" aria-label="Comparison headline"></section>
+
+  <section class="research-section" id="compareMain">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Matched pairs map</div>
+        <h2>Where the hotspot sites and controls are</h2>
+      </div>
+      <p class="section-aside">Hotspot sites are red, matched non-hotspot controls teal. Lines connect each pair. Crashes near the selected strata are drawn as small dots.</p>
+    </div>
+    <div class="map-layout research-map-layout">
+      <div class="map-frame research-map" id="compareMap"></div>
+      <aside class="side-card">
+        <div class="side-card-head">
+          <div class="eyebrow">Pairs</div>
+          <h3 id="pairListTitle">22 matched pairs</h3>
+          <p class="muted small" id="pairListNote">Click a pair to see both site profiles.</p>
+        </div>
+        <ul class="hotspot-list pair-list" id="pairList"></ul>
+      </aside>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Paired comparisons</div>
+        <h2>Infrastructure, land cover and geometry</h2>
+      </div>
+      <p class="section-aside">Median hotspot vs control values per pair. Tests are two-sided Wilcoxon signed-rank on paired differences; with 22 pairs they are exploratory.</p>
+    </div>
+    <div class="research-grid-2">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Mapped infrastructure within 500 m</h3><p>Median feature count per site, hotspot vs control</p></div>
+          <span class="chart-tag">Median</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chartCompareInfra"></canvas></div>
+      </article>
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <div><h3>Land cover inside the circle</h3><p>Median share of analysed circle area</p></div>
+          <span class="chart-tag">Same model both sides</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chartCompareLandcover"></canvas></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Full test table</div>
+        <h2>Every paired metric, with availability</h2>
+      </div>
+      <p class="section-aside">Availability is marked per metric: measured, partial or unavailable. Unavailable metrics are listed with the reason instead of an estimate.</p>
+    </div>
+    <div class="group-chips" id="groupChips" role="tablist" aria-label="Comparison group"></div>
+    <div class="table-card">
+      <div class="table-scroll" id="comparisonsWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Location table</div>
+        <h2>All matched pairs</h2>
+      </div>
+      <p class="section-aside">One row per hotspot–control pair. Click a row to open the detailed site profile for both locations.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="pairsWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Stratified view</div>
+        <h2>Accounting for district, section and setting</h2>
+      </div>
+      <p class="section-aside">Pairs are matched on these three variables. Medians below show how the paired contrast looks within each stratum (descriptive; strata are small).</p>
+    </div>
+    <div class="research-grid-3" id="strataWrap"></div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Not measured</div>
+        <h2>Unavailable comparisons</h2>
+      </div>
+      <p class="section-aside">These fields do not exist in the crash data, OSM snapshot or road cache. They are reported as unavailable rather than approximated.</p>
+    </div>
+    <div class="table-card">
+      <div class="table-scroll" id="unavailableWrap"></div>
+    </div>
+  </section>
+
+  <section class="research-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">Selection caveat</div>
+        <h2>Controls are comparison sites, not “safe” sites</h2>
+      </div>
+    </div>
+    <div class="research-panel" id="compareMethod"></div>
+  </section>
+</div>
+
+<section class="research-section" id="crashLevelSection" hidden>
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">Crash-level contrast</div>
+      <h2>Inside vs outside exported hotspot circles</h2>
+    </div>
+    <p class="section-aside" id="crashLevelNote"></p>
+  </div>
+  <div class="research-stats" id="crashLevelKpis"></div>
+  <div class="research-grid-2">
+    <article class="chart-card">
+      <div class="chart-card-head">
+        <div><h3>Accident-type mix inside vs outside</h3><p>Share of trusted crashes in each group</p></div>
+      </div>
+      <div class="chart-wrap"><canvas id="chartCrashMix"></canvas></div>
+    </article>
+    <div class="research-panel" id="crashTestsWrap"></div>
+  </div>
+  <div class="table-card" id="crashGroupsWrap"></div>
+</section>
+
+<div class="research-notes" id="compareNotes"></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_compare.js') }}"></script>
+{% endblock %}

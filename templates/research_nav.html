@@ -1,0 +1,17 @@
+<nav class="research-tabs" aria-label="Research suite">
+  <a href="{{ url_for('research_hub_page') }}" class="{{ 'is-active' if research_page == 'hub' }}">
+    <span class="rt-no">◎</span> Research hub
+  </a>
+  <a href="{{ url_for('research_types_page') }}" class="{{ 'is-active' if research_page == 'types' }}">
+    <span class="rt-no">1</span> Accident types
+  </a>
+  <a href="{{ url_for('research_compare_page') }}" class="{{ 'is-active' if research_page == 'controls' }}">
+    <span class="rt-no">2</span> Hotspots vs controls
+  </a>
+  <a href="{{ url_for('research_trends_page') }}" class="{{ 'is-active' if research_page == 'trends' }}">
+    <span class="rt-no">3</span> Hotspot change
+  </a>
+  <a href="{{ url_for('research_infra_page') }}" class="{{ 'is-active' if research_page == 'infra' }}">
+    <span class="rt-no">4</span> Infrastructure
+  </a>
+</nav>
