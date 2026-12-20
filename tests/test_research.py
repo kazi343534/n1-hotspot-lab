@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 import research_analysis as RA  # noqa: E402
 import research_build_controls as RBC  # noqa: E402
+import research_osm_fetch as ROF  # noqa: E402
 
 PROD_BUNDLE = None
 PROD_SKIP_REASON = ""
@@ -273,6 +274,296 @@ class ControlMatchingTests(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertAlmostEqual(selected[0]["candidate"]["lat"], 23.63)
 
+    def test_conflicting_geocode_is_never_a_fallback(self):
+        """A candidate explicitly geocoded to another district is rejected even if its rough district matches."""
+        sites = [{"id": "S01", "lat": 23.6, "lon": 90.4, "district": "A", "section": "north", "setting": "urban"}]
+        # Candidate 1 has a conflicting explicit geocode; candidate 2 fails geocoding (no district).
+        cands = [
+            {"lat": 23.63, "lon": 90.40, "section": "north", "setting": "urban", "rough_district": "A"},
+            {"lat": 23.64, "lon": 90.40, "section": "north", "setting": "urban", "rough_district": "A"},
+        ]
+        tried = []
+
+        def geocode(c):
+            tried.append(c["lat"])
+            if c["lat"] == 23.63:
+                return {"district": "B", "district_raw": "B District"}
+            return {"error": "Nominatim unavailable"}
+
+        selected, unmatched = RBC.select_controls(sites, cands, geocode)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["candidate"]["lat"], 23.64)
+        self.assertEqual(selected[0]["district"], "A")
+        self.assertEqual(selected[0]["district_source"], "nearest_crash_estimate")
+        self.assertEqual(unmatched, [])
+
+        # With only the conflicting candidate available, the site stays unmatched (never rough-matches).
+        selected2, unmatched2 = RBC.select_controls(sites, [cands[0]], geocode)
+        self.assertEqual(selected2, [])
+        self.assertEqual(unmatched2[0]["site_id"], "S01")
+
+    def test_missing_district_result_uses_labelled_estimate(self):
+        sites = [{"id": "S01", "lat": 23.6, "lon": 90.4, "district": "A", "section": "north", "setting": "urban"}]
+        cands = [{"lat": 23.63, "lon": 90.40, "section": "north", "setting": "urban", "rough_district": "A"}]
+
+        def geocode_no_district(c):
+            return {"district": None, "district_raw": None}
+
+        selected, unmatched = RBC.select_controls(sites, cands, geocode_no_district)
+        self.assertEqual(unmatched, [])
+        self.assertEqual(selected[0]["district_source"], "nearest_crash_estimate")
+        self.assertEqual(selected[0]["district"], "A")
+
+
+class GeometryIndexTests(unittest.TestCase):
+    """Exact point-to-point/line/polygon distance queries on the sphere."""
+
+    @staticmethod
+    def _u(lat, lon):
+        return RA.unit_vectors([lat], [lon]).reshape(-1, 3)
+
+    def test_point_distance_matches_haversine(self):
+        idx = RA._GeometryIndex([{"lat": 23.5, "lon": 90.5, "geometry_type": "point",
+                                  "coords": [[23.5, 90.5]]}])
+        d, f = idx.nearest(self._u(23.51, 90.5))
+        self.assertEqual(int(f[0]), 0)
+        self.assertAlmostEqual(float(d[0]), RA.haversine_km(23.51, 90.5, 23.5, 90.5), places=9)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.5), 1.2)[0]), 1)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.5), 1.0)[0]), 0)
+
+    def test_line_distance_uses_segment_not_vertex(self):
+        # Horizontal 2 km segment; query sits ~1.11 km north of its interior.
+        line = {"lat": 23.5, "lon": 90.51, "geometry_type": "line",
+                "coords": [[23.5, 90.50], [23.5, 90.52]]}
+        idx = RA._GeometryIndex([line])
+        d, f = idx.nearest(self._u(23.51, 90.51))
+        self.assertEqual(int(f[0]), 0)
+        expected = RA.haversine_km(23.51, 90.51, 23.5, 90.51)
+        self.assertAlmostEqual(float(d[0]), expected, delta=0.002)
+        # Vertex-only distance would be > 2 km; segment distance is ~1.11 km.
+        self.assertLess(float(d[0]), 1.2)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.51), 1.2)[0]), 1)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.51), 1.0)[0]), 0)
+        # Query beyond the end of the segment falls back to the endpoint.
+        d2, _ = idx.nearest(self._u(23.5, 90.54))
+        self.assertAlmostEqual(float(d2[0]), RA.haversine_km(23.5, 90.54, 23.5, 90.52), places=3)
+
+    def test_polygon_containment_is_zero_distance(self):
+        ring = [[23.495, 90.495], [23.495, 90.505], [23.505, 90.505],
+                [23.505, 90.495], [23.495, 90.495]]
+        poly = {"lat": 23.5, "lon": 90.5, "geometry_type": "polygon", "coords": ring}
+        idx = RA._GeometryIndex([poly])
+        d, f = idx.nearest(self._u(23.5, 90.5))
+        self.assertEqual(int(f[0]), 0)
+        self.assertEqual(float(d[0]), 0.0)
+        self.assertEqual(int(idx.count_within(self._u(23.5, 90.5), 0.0)[0]), 1)
+        # ~0.556 km north of the top edge.
+        d2, _ = idx.nearest(self._u(23.51, 90.5))
+        self.assertAlmostEqual(float(d2[0]), 0.556, delta=0.01)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.5), 0.6)[0]), 1)
+        self.assertEqual(int(idx.count_within(self._u(23.51, 90.5), 0.5)[0]), 0)
+
+    def test_multipart_feature_uses_every_part(self):
+        mp = {"lat": 23.5, "lon": 90.5, "geometry_type": "point", "coords": [[23.5, 90.5]],
+              "parts": [
+                  {"type": "point", "coords": [[23.5, 90.5]]},
+                  {"type": "line", "coords": [[23.7, 90.59], [23.7, 90.61]]},
+              ]}
+        idx = RA._GeometryIndex([mp])
+        d, f = idx.nearest(self._u(23.701, 90.6))
+        self.assertEqual(int(f[0]), 0)
+        self.assertAlmostEqual(float(d[0]), RA.haversine_km(23.701, 90.6, 23.7, 90.6), delta=0.002)
+        self.assertEqual(int(idx.count_within(self._u(23.701, 90.6), 0.2)[0]), 1)
+        self.assertEqual(int(idx.count_within(self._u(23.5, 90.5), 0.2)[0]), 1)
+
+    def test_empty_index_and_segment_aware_union(self):
+        empty = RA._GeometryIndex([])
+        d, f = empty.nearest(self._u(23.5, 90.5))
+        self.assertTrue(math.isinf(float(d[0])))
+        self.assertEqual(int(f[0]), -1)
+        self.assertEqual(int(empty.count_within(self._u(23.5, 90.5), 1.0)[0]), 0)
+
+    def test_bh_fdr_adjustment(self):
+        q = RA._bh_fdr([0.01, 0.04, 0.03, 0.20, None])
+        # sorted p: .01 (rank1) .03 (rank2) .04 (rank3) .20 (rank4), m=4
+        # q: .04, .06, .05333.., .20, None
+        self.assertAlmostEqual(q[0], 0.04, places=6)
+        self.assertAlmostEqual(q[1], 0.053333, places=5)
+        self.assertAlmostEqual(q[2], 0.053333, places=5)
+        self.assertAlmostEqual(q[3], 0.20, places=6)
+        self.assertIsNone(q[4])
+        self.assertEqual(RA._bh_fdr([]), [])
+
+
+class DedupeRuleTests(unittest.TestCase):
+    """Deterministic snapshot deduplication rules (pure functions)."""
+
+    def _node(self, nid, lat, lon, **tags):
+        return {"osm_type": "node", "osm_id": nid, "lat": lat, "lon": lon, "tags": tags}
+
+    def _way(self, wid, coords, **tags):
+        lats = [c[0] for c in coords]
+        lons = [c[1] for c in coords]
+        return {"osm_type": "way", "osm_id": wid, "lat": sum(lats) / len(lats),
+                "lon": sum(lons) / len(lons), "coords": coords, "nodes": [],
+                "closed": coords[0] == coords[-1], "tags": tags}
+
+    def test_railway_clusters_need_mapped_road_and_rail(self):
+        nodes = [
+            # Valid cluster: two nodes ~11 m apart, one on a highway way, one on a rail way.
+            self._node(1, 23.5, 90.5, railway="level_crossing", name="Crossing A"),
+            self._node(2, 23.5001, 90.5, railway="level_crossing", name="Crossing A"),
+            # Valid single node shared by both a highway and railway way.
+            self._node(3, 23.6, 90.6, railway="level_crossing", name="Crossing B"),
+            # Excluded: yard / no mapped road way (only rail ways).
+            self._node(4, 23.7, 90.7, railway="level_crossing"),
+            self._node(5, 23.7001, 90.7, railway="level_crossing"),
+        ]
+        feats, stats = ROF.dedupe_railway_crossings(
+            nodes, lc_hw_ways={1: {101}, 3: {102}}, lc_rw_ways={2: {201}, 3: {202}, 4: {203}, 5: {204}})
+        self.assertEqual(stats["raw"], 5)
+        self.assertEqual(stats["physical"], 2)
+        self.assertEqual(stats["removed"], 3)
+        self.assertEqual(stats["clusters_total"], 3)
+        self.assertEqual(stats["excluded_clusters_no_road_way"], 1)
+        self.assertEqual(stats["excluded_nodes_no_road_way"], 2)
+        self.assertEqual(stats["valid_nodes_in_clusters"], 3)
+        by_id = {f["osm_id"]: f for f in feats}
+        merged = by_id[1]
+        self.assertEqual(merged["osm_type"], "cluster")
+        self.assertEqual(merged["n_members"], 2)
+        self.assertAlmostEqual(merged["lat"], 23.50005, places=6)
+        self.assertEqual(merged["geometry_type"], "point")
+        self.assertEqual(merged["coords"], [[merged["lat"], merged["lon"]]])
+
+    def test_bridge_identity_compatibility(self):
+        # Same ref within 25 m -> one physical bridge.
+        a = self._way(1, [[23.5, 90.5], [23.5001, 90.5]], highway="trunk", bridge="yes", ref="N1", name="Road A")
+        b = self._way(2, [[23.5, 90.50002], [23.5001, 90.50002]], highway="trunk", bridge="yes", ref="N1", name="Road A")
+        # Same ref but geometry ~111 m apart -> separate bridges.
+        c = self._way(3, [[23.5, 90.501], [23.5001, 90.501]], highway="trunk", bridge="yes", ref="N1", name="Road A")
+        # Different named roads ~11 m apart with different refs -> NOT merged (rejected).
+        d = self._way(4, [[23.6, 90.6], [23.6001, 90.6]], highway="primary", bridge="yes", ref="N2", name="Road D")
+        e = self._way(5, [[23.6, 90.6001], [23.6001, 90.6001]], highway="primary", bridge="yes", ref="N3", name="Road E")
+        # Unnamed trunk way ~11 m from named trunk bridge -> compatible via unnamed + base class.
+        f = self._way(6, [[23.7, 90.7], [23.7001, 90.7]], highway="trunk", bridge="yes", ref="N1", name="Road F")
+        g = self._way(7, [[23.7, 90.7001], [23.7001, 90.7001]], highway="trunk", bridge="yes")
+        feats, stats = ROF.dedupe_way_cluster(
+            "bridge", [a, b, c, d, e, f, g], ROF.WAY_CLUSTER_M, ["rule"],
+            identity_check=ROF.bridge_identity_compatible)
+        self.assertEqual(stats["raw"], 7)
+        self.assertEqual(stats["physical"], 5)  # (a+b), c, d, e, (f+g)
+        self.assertGreaterEqual(stats["rejected_identity_mismatch_pairs"], 1)
+        merged_ids = {tuple(sorted(m["osm_id"] for m in feat.get("members", []))) for feat in feats}
+        self.assertIn((1, 2), merged_ids)
+        self.assertIn((6, 7), merged_ids)
+        self.assertNotIn((4, 5), merged_ids)
+
+    def test_way_cluster_shared_node_and_multipart_geometry(self):
+        a = self._way(1, [[23.5, 90.5], [23.5, 90.501]], highway="primary", bridge="yes", ref="R1", name="X")
+        b = self._way(2, [[23.5, 90.501], [23.51, 90.501]], highway="primary", bridge="yes", ref="R1", name="X")
+        a["nodes"] = [1, 2]
+        b["nodes"] = [2, 3]
+        # Far away duplicate pair merged by geometry proximity (no shared node).
+        c = self._way(3, [[23.7, 90.7], [23.7, 90.701]], highway="secondary", bridge="yes")
+        d = self._way(4, [[23.7, 90.70002], [23.7, 90.70102]], highway="secondary", bridge="yes")
+        feats, stats = ROF.dedupe_way_cluster("flyover", [a, b, c, d], ROF.WAY_CLUSTER_M, ["rule"])
+        self.assertEqual(stats["physical"], 2)
+        self.assertEqual(stats["shared_node_unions"], 1)
+        self.assertGreaterEqual(stats["geometry_unions"], 1)
+        two = [f for f in feats if f["n_members"] == 2][0]
+        self.assertEqual(two["geometry_type"], "line")
+        self.assertIn("parts", two)
+        self.assertEqual(len(two["parts"]), 2)
+
+    def test_toll_cluster_nodes_and_ways_within_100m(self):
+        nodes = [self._node(1, 23.5, 90.5, barrier="toll_booth"),
+                 self._node(2, 23.5005, 90.5, barrier="toll_booth"),   # ~55 m
+                 self._node(3, 23.6, 90.6, barrier="toll_booth")]
+        ways = [self._way(10, [[23.602, 90.6], [23.602, 90.602], [23.604, 90.602],
+                               [23.604, 90.6], [23.602, 90.6]], barrier="toll_booth")]
+        feats, stats = ROF.dedupe_cluster_layer(
+            "toll_plaza", nodes, ways, ROF.TOLL_CLUSTER_M, ROF.TOLL_CLUSTER_M,
+            ROF.TOLL_CLUSTER_M, True, ["rule"])
+        # node 1+2 merge; node 3 is ~280 m from the way -> separate; way separate.
+        self.assertEqual(stats["raw"], 4)
+        self.assertEqual(stats["physical"], 3)
+        merged = [f for f in feats if f["n_members"] == 2][0]
+        self.assertEqual(merged["geometry_type"], "point")
+        self.assertAlmostEqual(merged["lat"], 23.50025, places=6)
+        way_feat = [f for f in feats if f["geometry_type"] == "polygon"][0]
+        self.assertEqual(len(way_feat["coords"]), 5)
+
+    def test_poi_school_rules_and_node_inside_way(self):
+        sn = [
+            self._node(11, 23.5, 90.5, amenity="school", name="Green High School"),
+            self._node(12, 23.5002, 90.5, amenity="school", name="Green High School"),  # ~22 m same name
+            self._node(13, 23.5002, 90.5, amenity="school", name="Other School"),        # different name
+            self._node(14, 23.6, 90.6, amenity="school", name="Unrelated Name"),         # inside way polygon
+            self._node(15, 23.5, 90.5, amenity="school", name="Green High School"),
+            self._node(16, 23.530, 90.5, amenity="school", name="Green High School"),    # ~3.3 km away
+        ]
+        sw = [
+            self._way(21, [[23.595, 90.595], [23.595, 90.605], [23.605, 90.605],
+                           [23.605, 90.595], [23.595, 90.595]],
+                      amenity="school", name="Big College"),
+        ]
+        feats, stats = ROF.dedupe_poi("school", sn, sw)
+        self.assertEqual(stats["raw"], 7)
+        # 11+12+15 cluster, 13 alone, 14 inside way 21, 16 alone.
+        self.assertEqual(stats["physical"], 4)
+        self.assertEqual(stats["merge_counts_by_rule"].get("node_way_contained_or_zero"), 1)
+        poly_feat = [f for f in feats if f["geometry_type"] == "polygon"][0]
+        self.assertEqual(poly_feat["n_members"], 2)
+        # True polygon area centroid (not the closed-ring vertex mean, which the
+        # duplicated closing vertex would bias by ~100 m).
+        self.assertAlmostEqual(poly_feat["lat"], 23.6, places=6)
+        self.assertAlmostEqual(poly_feat["lon"], 90.6, places=6)
+        self.assertEqual(poly_feat["osm_type"], "cluster")
+
+    def test_polygon_centroid_precision_near_n1_coordinates(self):
+        # A ~40 m market polygon at N1 coordinates (23.73, 90.395).  Absolute
+        # lat/lon shoelace sums cancel catastrophically (centroid moves ~360 m
+        # outside the ring); shifted sums must keep it at the ring centre.
+        clat, clon = 23.7329966, 90.3946212
+        dlat = 20.0 / 111195.0
+        dlon = 20.0 / (111195.0 * math.cos(math.radians(clat)))
+        ring = []
+        for k in range(12):
+            ang = 2 * math.pi * k / 12
+            ring.append([round(clat + dlat * math.sin(ang), 7),
+                         round(clon + dlon * math.cos(ang), 7)])
+        ring.append(ring[0])
+        c = ROF._polygon_centroid(ring)
+        self.assertIsNotNone(c)
+        # Within 1 m of the true centre and inside the ring's own bbox.
+        center_m = math.hypot((c[0] - clat) * 111195.0,
+                              (c[1] - clon) * 111195.0 * math.cos(math.radians(clat)))
+        self.assertLess(center_m, 1.0)
+        self.assertTrue(min(p[0] for p in ring) <= c[0] <= max(p[0] for p in ring))
+        self.assertTrue(min(p[1] for p in ring) <= c[1] <= max(p[1] for p in ring))
+        rep = ROF._representative_point([{"type": "polygon", "coords": ring}])
+        self.assertLess(math.hypot((rep[0] - clat) * 111195.0,
+                                   (rep[1] - clon) * 111195.0 * math.cos(math.radians(clat))), 1.0)
+        # Degenerate ring returns None (caller falls back to vertex mean).
+        self.assertIsNone(ROF._polygon_centroid([[23.7, 90.4], [23.7001, 90.4001], [23.7002, 90.4002]]))
+
+    def test_poi_market_threshold_and_bus_stop_rules(self):
+        # Market nodes: same name merges within 100 m (not 50 m).
+        mn = [self._node(1, 23.5, 90.5, amenity="marketplace", name="Bazar"),
+              self._node(2, 23.5007, 90.5, amenity="marketplace", name="Bazar"),  # ~78 m from 1
+              self._node(3, 23.5022, 90.5, amenity="marketplace", name="Bazar")]  # ~167 m from 2
+        feats, stats = ROF.dedupe_poi("market", mn, [])
+        self.assertEqual(stats["physical"], 2)
+        # Bus stop nodes: any names within 8 m, same name within 30 m.
+        bn = [self._node(1, 23.5, 90.5, highway="bus_stop", name="Stop A"),
+              self._node(2, 23.50005, 90.5, highway="bus_stop", name="Stop B"),  # ~5.5 m any name
+              self._node(3, 23.5, 90.5002, highway="bus_stop", name="Stop A"),   # ~20 m same name
+              self._node(4, 23.6, 90.6, highway="bus_stop", name="Stop C")]
+        feats, stats = ROF.dedupe_poi("bus_stop", bn, [])
+        self.assertEqual(stats["physical"], 2)
+        self.assertIn("very_close<=8m", stats["merge_counts_by_rule"])
+
 
 class ProductionDataTests(unittest.TestCase):
     @classmethod
@@ -327,13 +618,56 @@ class ProductionDataTests(unittest.TestCase):
     def test_infrastructure_snapshot_loaded_and_counts_match(self):
         infra = self.infra
         self.assertEqual(infra["status"], "ok")
-        self.assertEqual(infra["feature_count"], 4144)
-        self.assertEqual(sum(infra["counts_by_type"].values()), 4144)
-        self.assertEqual(infra["counts_by_type"]["market"], 385)
-        self.assertEqual(infra["counts_by_type"]["school"], 965)
+        self.assertEqual(infra["schema"], 2)
+        self.assertEqual(infra["feature_count"], 3181)
+        self.assertEqual(sum(infra["counts_by_type"].values()), 3181)
+        self.assertEqual(infra["counts_by_type"]["market"], 334)
+        self.assertEqual(infra["counts_by_type"]["school"], 851)
         self.assertEqual(infra["counts_by_type"]["uturn"], 4)
-        self.assertEqual(len(infra["features_by_type"]["market"]), 385)
+        self.assertEqual(infra["counts_by_type"]["railway_crossing"], 277)
+        self.assertEqual(infra["counts_by_type"]["bridge"], 209)
+        self.assertEqual(len(infra["features_by_type"]["market"]), 334)
         self.assertEqual(set(RA.INFRA_KEYS) - set(infra["indexes"].keys()), set())
+        # Raw OSM element counts are preserved next to physical deduplicated counts.
+        self.assertEqual(sum(infra["raw_counts_by_type"].values()), 4167)
+        self.assertEqual(infra["raw_counts_by_type"]["railway_crossing"], 756)
+        self.assertEqual(infra["raw_counts_by_type"]["bridge"], 321)
+        self.assertEqual(infra["dedupe"]["raw_total"], 4167)
+        self.assertEqual(infra["dedupe"]["physical_total"], 3181)
+        self.assertEqual(infra["dedupe"]["removed_total"], 986)
+        self.assertTrue(infra["dedupe"]["applied"])
+        self.assertIn("sha256", infra["pbf"])
+        self.assertEqual(len(infra["pbf"]["sha256"]), 64)
+        # Snapshot file itself + representative coordinates are grounded in the
+        # stored geometry: every feature's lat/lon is inside its geometry bbox
+        # and equals the recomputed centroid / midpoint / point representative.
+        raw_snap = json.loads((ROOT / "data" / "research" / "infrastructure_osm.json").read_text(encoding="utf-8"))
+        self.assertEqual(raw_snap["schema"], 2)
+        self.assertEqual(raw_snap["counts_total"], 3181)
+        self.assertEqual(raw_snap["raw_counts_total"], 4167)
+        self.assertEqual(len(raw_snap["features"]), 3181)
+        self.assertEqual(infra["geometry_summary"], raw_snap["geometry_summary"])
+        for f in raw_snap["features"]:
+            parts = f.get("parts") or [{"type": f["geometry_type"], "coords": f["coords"]}]
+            lats = [p[0] for part in parts for p in part["coords"]]
+            lons = [p[1] for part in parts for p in part["coords"]]
+            self.assertTrue(min(lats) - 1e-9 <= f["lat"] <= max(lats) + 1e-9,
+                            f"{f['type']} {f['osm_type']} {f['osm_id']} rep lat outside bbox")
+            self.assertTrue(min(lons) - 1e-9 <= f["lon"] <= max(lons) + 1e-9,
+                            f"{f['type']} {f['osm_type']} {f['osm_id']} rep lon outside bbox")
+            rep = ROF._representative_point(parts)
+            self.assertLessEqual(abs(rep[0] - f["lat"]), 2.5e-7)
+            self.assertLessEqual(abs(rep[1] - f["lon"]), 2.5e-7)
+        # Real geometry is retained and every coordinate is finite / in the corridor.
+        for f in infra["features_by_type"]["market"][:20]:
+            self.assertIn(f["geometry_type"], ("point", "line", "polygon"))
+            self.assertTrue(f["coords"])
+            for lat, lon in f["coords"]:
+                self.assertTrue(math.isfinite(lat) and math.isfinite(lon))
+                self.assertGreaterEqual(lat, 22.0)
+                self.assertLessEqual(lat, 24.0)
+            if f.get("parts"):
+                self.assertGreaterEqual(len(f["parts"]), 2)
         # Road width/median and traffic/exposure are not available: never fabricated.
         counts = RA.infra_counts_at(23.70, 90.45, infra)
         self.assertEqual(set(counts.keys()), {"250", "500", "1000"})
@@ -348,12 +682,20 @@ class ProductionDataTests(unittest.TestCase):
         raw = json.loads((ROOT / "data" / "research" / "control_sites.json").read_text(encoding="utf-8"))
         self.assertEqual(raw["schema"], 1)
         sites = raw["sites"]
-        self.assertEqual(len(sites), 22)
-        self.assertEqual([c["site_id"] for c in sites], [f"C{n:02d}" for n in range(1, 23)])
+        self.assertEqual(len(sites), 21)
+        self.assertEqual([c["site_id"] for c in sites], [f"C{n:02d}" for n in range(1, 22)])
         hotspot_ids = [s["id"] for s in self.bundle["sites"]]
-        self.assertEqual(sorted(c["matched_site_id"] for c in sites), sorted(hotspot_ids))
-        self.assertEqual(raw["counts"]["unmatched_sites"], 0)
-        self.assertEqual(raw["counts"]["landcover_status"], {"ok": 22})
+        matched = sorted(c["matched_site_id"] for c in sites)
+        self.assertEqual(matched, [sid for sid in sorted(hotspot_ids) if sid != "S06"])
+        self.assertEqual(raw["counts"]["unmatched_sites"], 1)
+        self.assertEqual(raw["counts"]["controls"], 21)
+        self.assertEqual(raw["counts"]["landcover_status"], {"ok": 21})
+        self.assertEqual(raw["unmatched"][0]["site_id"], "S06")
+        self.assertIn("Nominatim", raw["unmatched"][0]["reason"])
+        self.assertIn("contradicted", raw["unmatched"][0]["reason"].lower())
+        # S06 has no district-verified north/urban Munshiganj candidate: the old
+        # rough-district fallback (Narayanganj per Nominatim) is not accepted.
+        self.assertNotIn("S06", matched)
         hs_by_id = {s["id"]: s for s in self.bundle["sites"]}
         for c in sites:
             h = hs_by_id[c["matched_site_id"]]
@@ -361,7 +703,7 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(c["district"], h["district"], c["site_id"])
             self.assertEqual(c["section"], h["section"], c["site_id"])
             self.assertEqual(c["setting"], h["setting"], c["site_id"])
-            self.assertIn(c["district_source"], ("nominatim", "nearest_crash_estimate"))
+            self.assertEqual(c["district_source"], "nominatim", c["site_id"])
             # >= 2 km from every hotspot site and from every other control
             for s in self.bundle["sites"]:
                 self.assertGreaterEqual(
@@ -480,14 +822,15 @@ class ProductionDataTests(unittest.TestCase):
         h = p["headline"]
         self.assertEqual(h["controls_status"], "ok")
         self.assertEqual(h["hotspot_sites_total"], 22)
-        self.assertEqual(h["control_sites_total"], 22)
-        self.assertEqual(h["matched_pairs_total"], 22)
-        self.assertEqual(h["pairs_in_view"], 22)
-        self.assertEqual(h["landcover_pairs_available"], 22)
-        self.assertEqual(h["mapped_features_total"], 4144)
+        self.assertEqual(h["control_sites_total"], 21)
+        self.assertEqual(h["matched_pairs_total"], 21)
+        self.assertEqual(h["pairs_in_view"], 21)
+        self.assertEqual(h["landcover_pairs_available"], 21)
+        self.assertEqual(h["mapped_features_total"], 3181)
+        self.assertEqual(h["raw_mapped_features_total"], 4167)
         self.assertEqual(h["crash_level_crashes"], 419)
-        self.assertEqual(len(p["pairs"]), 22)
-        self.assertEqual([pr["pair_id"] for pr in p["pairs"]], [f"P{n:02d}" for n in range(1, 23)])
+        self.assertEqual(len(p["pairs"]), 21)
+        self.assertEqual([pr["pair_id"] for pr in p["pairs"]], [f"P{n:02d}" for n in range(1, 22)])
         for pr in p["pairs"]:
             hs, ct = pr["hotspot"], pr["control"]
             self.assertEqual(pr["district"], ct["district"])
@@ -497,13 +840,15 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(len(hs["infra"]["500"]), len(RA.INFRA_KEYS))
             self.assertEqual(len(ct["infra"]["500"]), len(RA.INFRA_KEYS))
             self.assertTrue(pr["pair_id"])
-        # 22 hotspot sites are 1:1 with the 22 controls
+        # 21 matched hotspot sites are 1:1 with the 21 controls; S06 is unmatched.
         hs_ids = [pr["hotspot"]["site_id"] for pr in p["pairs"]]
         ct_ids = [pr["control"]["site_id"] for pr in p["pairs"]]
-        self.assertEqual(sorted(hs_ids), [f"S{n:02d}" for n in range(1, 23)])
-        self.assertEqual(sorted(ct_ids), [f"C{n:02d}" for n in range(1, 23)])
-        self.assertEqual(len(set(hs_ids)), 22)
-        self.assertEqual(len(set(ct_ids)), 22)
+        self.assertEqual(sorted(hs_ids), [f"S{n:02d}" for n in range(1, 23) if n != 6])
+        self.assertEqual(sorted(ct_ids), [f"C{n:02d}" for n in range(1, 22)])
+        self.assertEqual(len(set(hs_ids)), 21)
+        self.assertEqual(len(set(ct_ids)), 21)
+        self.assertEqual([u["site_id"] for u in p["controls_meta"]["unmatched"]], ["S06"])
+        self.assertIn("Nominatim", p["controls_meta"]["unmatched"][0]["reason"])
         # Comparison groups: 4 road geometry (1 context-only), 36 infra, 9 landcover, 4 crash burden
         groups = {g["key"]: g["count"] for g in p["comparison_groups"]}
         self.assertEqual(groups, {"road_geometry": 4, "infrastructure": 36,
@@ -513,8 +858,8 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(sum(1 for c in comps if c["group"] == "landcover"), 9)
         for c in comps:
             if c["group"] == "landcover":
-                self.assertEqual(c["n_available"], 22)
-            self.assertEqual(c["n_pairs"], 22)
+                self.assertEqual(c["n_available"], 21)
+            self.assertEqual(c["n_pairs"], 21)
             self.assertIn("valid", c["test"])
             if c["test"]["valid"]:
                 self.assertIsNotNone(c["test"]["p"])
@@ -522,66 +867,109 @@ class ProductionDataTests(unittest.TestCase):
                 self.assertLessEqual(c["test"]["p"], 1.0)
             else:
                 self.assertTrue(c["test"].get("reason"))
-        # n1_nearest_m is context-only and NOT counted as a valid test
+        # n1_nearest_m and n1_length_km are context-only and NOT counted as valid tests.
         n1 = [c for c in comps if c["key"] == "n1_nearest_m"][0]
         self.assertTrue(n1.get("context_only"))
         self.assertFalse(n1["test"]["valid"])
         self.assertIn("context only", n1["test"]["reason"].lower())
-        # Counts are derived from the tests themselves
+        n1len = [c for c in comps if c["key"] == "n1_length_km"][0]
+        self.assertTrue(n1len.get("context_only"))
+        self.assertFalse(n1len["test"]["valid"])
+        # Counts are derived from the tests themselves (only inferential metrics count).
         valid = [c for c in comps if c["test"]["valid"]]
         sig = [c for c in valid if c["test"]["p"] < 0.05]
+        fdr = [c for c in valid if c["test"].get("fdr_significant_05")]
         self.assertEqual(h["valid_tests"], len(valid))
         self.assertEqual(h["significant_tests_p05"], len(sig))
-        self.assertEqual(h["valid_tests"], 34)
-        self.assertEqual(h["significant_tests_p05"], 14)
-        # Key production results (two-sided paired Wilcoxon)
+        self.assertEqual(h["significant_tests_fdr05"], len(fdr))
+        self.assertEqual(h["valid_tests"], 17)
+        self.assertEqual(h["significant_tests_p05"], 6)
+        self.assertEqual(h["significant_tests_fdr05"], 4)
+        self.assertEqual(h["fdr_family_size"], 17)
+        # Every valid test is inferential, has a BH q-value, and q >= p.
+        for c in valid:
+            self.assertFalse(c.get("descriptive_only"))
+            self.assertFalse(c.get("context_only"))
+            self.assertFalse(c.get("selection_related"))
+            self.assertFalse(c.get("setting_proxy_overlap"))
+            self.assertEqual(c["test"].get("q_method"), "Benjamini-Hochberg FDR")
+            self.assertEqual(c["test"].get("q_family_size"), 17)
+            self.assertIsNotNone(c["test"].get("q"))
+            self.assertGreaterEqual(c["test"]["q"] + 1e-9, c["test"]["p"])
+        # Descriptive/circular rows are never reported as valid inferential tests.
+        for c in comps:
+            if c.get("descriptive_only") or c.get("context_only") or c.get("selection_related") or c.get("setting_proxy_overlap"):
+                self.assertFalse(c["test"]["valid"], c["key"])
+        # Key production results (two-sided paired Wilcoxon + BH FDR)
         by_key = {c["key"]: c for c in comps}
         bld = by_key["landcover_building"]
-        self.assertAlmostEqual(bld["hotspot"]["median"], 7.815, places=2)
-        self.assertAlmostEqual(bld["control"]["median"], 3.29, places=2)
-        self.assertAlmostEqual(bld["test"]["p"], 0.01409, places=4)
+        self.assertAlmostEqual(bld["hotspot"]["median"], 8.26, places=2)
+        self.assertAlmostEqual(bld["control"]["median"], 3.22, places=2)
+        self.assertAlmostEqual(bld["test"]["p"], 0.002857, places=5)
+        self.assertAlmostEqual(bld["test"]["q"], 0.01619, places=5)
+        built = by_key["landcover_built_up_proxy"]
+        self.assertAlmostEqual(built["hotspot"]["median"], 11.96, places=2)
+        self.assertAlmostEqual(built["control"]["median"], 5.56, places=2)
+        self.assertAlmostEqual(built["test"]["p"], 0.000901, places=5)
+        self.assertAlmostEqual(built["test"]["q"], 0.007659, places=5)
         crop = by_key["landcover_cropland"]
-        self.assertAlmostEqual(crop["hotspot"]["median"], 18.235, places=2)
-        self.assertAlmostEqual(crop["control"]["median"], 39.975, places=2)
-        self.assertAlmostEqual(crop["test"]["p"], 0.00126, places=4)
-        mkt = by_key["infra_market_250m"]
-        self.assertAlmostEqual(mkt["test"]["p"], 0.00195, places=4)
+        self.assertAlmostEqual(crop["hotspot"]["median"], 15.99, places=2)
+        self.assertAlmostEqual(crop["control"]["median"], 40.88, places=2)
+        self.assertAlmostEqual(crop["test"]["p"], 0.000041, places=5)
+        self.assertAlmostEqual(crop["test"]["q"], 0.000697, places=5)
+        bridge1000 = by_key["infra_bridge_1000m"]
+        self.assertTrue(bridge1000["test"]["fdr_significant_05"])
+        self.assertAlmostEqual(bridge1000["test"]["q"], 0.047727, places=5)
+        # The five POI types are circular with the setting proxy: descriptive only.
+        for t in RA.POI_TYPES:
+            c = by_key[f"infra_{t}_500m"]
+            self.assertTrue(c["setting_proxy_overlap"])
+            self.assertTrue(c["descriptive_only"])
+            self.assertFalse(c["test"]["valid"])
+            self.assertIn("circular", c["test"]["reason"].lower())
+        # Crash-burden rows are selection-related and not tested.
         area = by_key["area_crashes_all"]
         self.assertTrue(area["selection_related"])
-        self.assertAlmostEqual(area["hotspot"]["median"], 9.5, places=2)
+        self.assertTrue(area["descriptive_only"])
+        self.assertFalse(area["test"]["valid"])
+        self.assertAlmostEqual(area["hotspot"]["median"], 8.0, places=2)
         self.assertAlmostEqual(area["control"]["median"], 2.0, places=2)
-        self.assertAlmostEqual(area["test"]["p"], 0.00008, places=5)
         # Unavailable metrics explicitly declared, never zero-filled
         unavailable_keys = {u["key"] for u in p["unavailable_metrics"]}
         self.assertTrue({"road_width_m", "median_width_m", "traffic_volume", "speed_limit"} <= unavailable_keys)
         for u in p["unavailable_metrics"]:
             self.assertTrue(u["reason"].lower().startswith("not available"))
-        # Crash-level in/out contrast
+        # Crash-level in/out contrast (descriptive, unchanged by control matching)
         cl = p["crash_level"]
         self.assertEqual(cl["crashes_used"], 419)
         self.assertEqual(cl["excluded_untrusted"], 4)
+        self.assertTrue(cl["descriptive_only"])
+        self.assertFalse(cl["inferential"])
         g = {x["key"]: x for x in cl["groups"]}
         self.assertEqual(g["in"]["crashes"], 174)
         self.assertEqual(g["out"]["crashes"], 245)
         self.assertEqual(g["in"]["crashes"] + g["out"]["crashes"], cl["crashes_used"])
         self.assertAlmostEqual(g["in"]["deaths_per_100_crashes"], 242.0, places=1)
         self.assertAlmostEqual(g["out"]["deaths_per_100_crashes"], 182.9, places=1)
+        for t in cl["tests"].values():
+            self.assertTrue(t.get("descriptive_only"))
+            self.assertFalse(t.get("inferential"))
         self.assertTrue(cl["tests"]["category_mix"]["valid"])
         self.assertTrue(cl["tests"]["deaths_per_crash"]["valid"])
         self.assertAlmostEqual(cl["tests"]["deaths_per_crash"]["p"], 0.00075, places=5)
         self.assertAlmostEqual(cl["tests"]["severity"]["p"], 0.00044, places=5)
-        # Strata summaries
+        # Strata summaries (21 matched pairs)
         self.assertEqual({r["value"]: r["pairs"] for r in p["strata"]["by_district"]},
                          {"Chattogram": 4, "Cumilla": 10, "Dhaka": 1, "Feni": 2,
-                          "Munshiganj": 3, "Narayanganj": 2})
+                          "Munshiganj": 2, "Narayanganj": 2})
         self.assertEqual({r["value"]: r["pairs"] for r in p["strata"]["by_section"]},
-                         {"central": 3, "north": 15, "south": 4})
+                         {"central": 3, "north": 14, "south": 4})
         self.assertEqual({r["value"]: r["pairs"] for r in p["strata"]["by_setting"]},
-                         {"rural": 9, "urban": 13})
+                         {"rural": 9, "urban": 12})
         # Map payload keeps hotspot, controls and trusted crash points separate
-        self.assertEqual(len(p["map"]["hotspots"]), 22)
-        self.assertEqual(len(p["map"]["controls"]), 22)
-        self.assertEqual(len(p["map"]["links"]), 22)
+        self.assertEqual(len(p["map"]["hotspots"]), 21)
+        self.assertEqual(len(p["map"]["controls"]), 21)
+        self.assertEqual(len(p["map"]["links"]), 21)
         self.assertEqual(len(p["map"]["crashes"]), 419)
 
     def test_feature2_filters_and_missing_controls_fallback(self):
@@ -598,7 +986,11 @@ class ProductionDataTests(unittest.TestCase):
         self.assertTrue(all(pr["setting"] == "rural" for pr in p3["pairs"]))
         p4 = RA.payload_hotspot_controls(self.bundle, setting="bogus", section="bogus", district="")
         self.assertEqual(p4["filters"], {"district": "all", "section": "all", "setting": "all"})
-        self.assertEqual(p4["headline"]["pairs_in_view"], 22)
+        self.assertEqual(p4["headline"]["pairs_in_view"], 21)
+        # Filtering to Munshiganj leaves only its two matched pairs (S06 is unmatched).
+        pm = RA.payload_hotspot_controls(self.bundle, district="Munshiganj")
+        self.assertEqual(pm["headline"]["pairs_in_view"], 2)
+        self.assertNotIn("S06", [pr["hotspot"]["site_id"] for pr in pm["pairs"]])
         # When control_sites.json is missing the crash-level contrast still works
         b = dict(self.bundle)
         b["controls"] = {"status": "unavailable", "reason": "No control-site file found."}
@@ -627,7 +1019,11 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(h["dropped_site_ids"], ["S02", "S03", "S09", "S19"])
         self.assertEqual(h["prev_year"], 2018)
         self.assertEqual(h["latest_year"], 2019)
-        self.assertAlmostEqual(h["area_share_of_n1_focus_pct"], 52.5, places=1)
+        # 52 tracked-area crashes of 98 trusted geocoded N1 crashes (99 built; 1 untrusted excluded)
+        self.assertAlmostEqual(h["area_share_of_n1_focus_pct"], 53.1, places=1)
+        self.assertIn("trusted geocoded", h["area_share_basis"].lower())
+        self.assertEqual(h["focus_year_geocoded_crashes"], 98)
+        self.assertEqual(h["tracked_in_view_focus"], {"year": 2019, "crashes": 52, "deaths": 139, "injuries": 199})
         self.assertEqual(h["area_radius_km"], 1.0)
         self.assertEqual(h["match_km"], 1.0)
         # 12 yearly rankings, 5 built + 7 explicit no-data rows
@@ -651,11 +1047,19 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(fy["count"], 7)
         self.assertEqual(len(fy["hotspots"]), 7)
         self.assertEqual(fy["n1_crashes"], 99)
+        self.assertEqual(fy["n1_spatial_crashes"], 98)
+        self.assertEqual(fy["n1_untrusted"], 1)
         self.assertEqual(fy["n1_deaths"], 223)
         self.assertEqual(fy["n1_injuries"], 371)
         self.assertEqual(fy["tracked"]["crashes"], 52)
         self.assertEqual(fy["tracked"]["deaths"], 139)
         self.assertEqual(fy["tracked"]["injuries"], 199)
+        self.assertEqual(fy["tracked"]["n1_crashes"], fy["n1_spatial_crashes"])
+        self.assertEqual(fy["tracked_in_view"], {"year": 2019, "crashes": 52, "deaths": 139, "injuries": 199})
+        self.assertEqual(fy["area_share_of_n1_pct"], h["area_share_of_n1_focus_pct"])
+        # Share equals filtered tracked / geocoded crashes (not tracked / all crashes)
+        self.assertAlmostEqual(h["area_share_of_n1_focus_pct"],
+                               round(100.0 * fy["tracked_in_view"]["crashes"] / fy["n1_spatial_crashes"], 1), places=1)
         # Sites and yearly matrix
         sites = p["sites"]
         self.assertEqual(len(sites), 22)
@@ -703,7 +1107,17 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pe["headline"]["status_counts_filtered"]["disappeared"], 0)
         pd = RA.payload_hotspot_trends(self.bundle, district="Dhaka")
         self.assertTrue(all(s["district"] == "Dhaka" for s in pd["sites"]))
-        self.assertGreater(pd["headline"]["sites_in_view"], 0)
+        self.assertEqual(pd["headline"]["sites_in_view"], 1)
+        # Filtered tracked-area counts and share use only the sites in view; the
+        # exported focus ranking and its all-sites tracked block stay unfiltered.
+        self.assertEqual(pd["focus_year"]["tracked"]["crashes"], 52)
+        self.assertEqual(pd["focus_year"]["tracked_in_view"]["crashes"], 2)
+        self.assertEqual(pd["headline"]["tracked_in_view_focus"]["crashes"], 2)
+        self.assertAlmostEqual(pd["headline"]["area_share_of_n1_focus_pct"], 2.0, places=1)
+        self.assertEqual(pd["tracked_trend"]["by_year"][4]["crashes"], 2)
+        po = RA.payload_hotspot_trends(self.bundle, only="hotspots")
+        self.assertEqual(po["focus_year"]["tracked_in_view"]["crashes"], 30)
+        self.assertAlmostEqual(po["headline"]["area_share_of_n1_focus_pct"], 30.6, places=1)
         # Year with no built dataset: focus year empty; latest-year status still shown;
         # trend and rankings keep the 12-year timeline with No data rows.
         pm = RA.payload_hotspot_trends(self.bundle, year=2023)
@@ -713,6 +1127,12 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pm["focus_year"]["count"], 0)
         self.assertEqual(pm["focus_year"]["hotspots"], [])
         self.assertEqual(pm["focus_year"]["year"], 2023)
+        self.assertEqual(pm["focus_year"]["year"], 2023)
+        self.assertIsNone(pm["focus_year"]["tracked_in_view"])
+        self.assertIsNone(pm["focus_year"]["tracked"])
+        self.assertIsNone(pm["headline"]["tracked_in_view_focus"])
+        self.assertEqual(pm["headline"]["area_share_of_n1_focus_pct"], 0.0)
+        self.assertEqual(pm["headline"]["focus_year_geocoded_crashes"], None)
         self.assertEqual(pm["headline"]["status_counts_filtered"],
                          {"persistent": 1, "declining": 2, "emerging": 4, "disappeared": 15, "no_data": 0})
         self.assertEqual(pm["headline"]["new_site_ids"], [])
@@ -742,11 +1162,11 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(h["excluded_invalid_coordinates"], 0)
         self.assertEqual(h["selected_infra"], "market")
         self.assertEqual(h["selected_threshold_m"], 500)
-        self.assertEqual(h["near_crashes"], 250)
-        self.assertAlmostEqual(h["near_share_pct"], 59.7, places=1)
-        self.assertEqual(h["near_deaths"], 508)
-        self.assertEqual(h["near_injuries"], 767)
-        self.assertEqual(h["selected_infra_mapped_count"], 385)
+        self.assertEqual(h["near_crashes"], 251)
+        self.assertAlmostEqual(h["near_share_pct"], 59.9, places=1)
+        self.assertEqual(h["near_deaths"], 513)
+        self.assertEqual(h["near_injuries"], 764)
+        self.assertEqual(h["selected_infra_mapped_count"], 334)
         self.assertTrue(h["selected_infra_low_coverage"])
         self.assertFalse(h["selected_year_missing"])
         # 12 infrastructure types, all four thresholds on each row
@@ -769,36 +1189,43 @@ class ProductionDataTests(unittest.TestCase):
             self.assertTrue(r["coverage_note"])
             self.assertEqual(r["low_coverage"], r["key"] in RA.LOW_COVERAGE_TYPES)
         by_key = {r["key"]: r for r in tbl}
-        self.assertEqual(by_key["market"]["near"]["500"]["crashes"], 250)
+        self.assertEqual(by_key["market"]["near"]["500"]["crashes"], 251)
         self.assertEqual(by_key["bus_stop"]["near"]["500"]["crashes"], 218)
-        self.assertEqual(by_key["school"]["near"]["500"]["crashes"], 237)
+        self.assertEqual(by_key["school"]["near"]["500"]["crashes"], 238)
         self.assertEqual(by_key["uturn"]["mapped_count"], 4)
         # Medians (km) for key infrastructure types
         self.assertAlmostEqual(by_key["bus_stop"]["nearest_km"]["median"], 0.383, places=2)
-        self.assertAlmostEqual(by_key["market"]["nearest_km"]["median"], 0.358, places=2)
-        self.assertAlmostEqual(by_key["school"]["nearest_km"]["median"], 0.417, places=2)
-        self.assertAlmostEqual(by_key["fuel_station"]["nearest_km"]["median"], 0.48, places=2)
-        self.assertAlmostEqual(by_key["bridge"]["nearest_km"]["median"], 0.73, places=2)
-        self.assertAlmostEqual(by_key["foot_overbridge"]["nearest_km"]["median"], 1.627, places=2)
+        self.assertAlmostEqual(by_key["market"]["nearest_km"]["median"], 0.344, places=2)
+        self.assertAlmostEqual(by_key["school"]["nearest_km"]["median"], 0.401, places=2)
+        self.assertAlmostEqual(by_key["fuel_station"]["nearest_km"]["median"], 0.467, places=2)
+        self.assertAlmostEqual(by_key["bridge"]["nearest_km"]["median"], 0.613, places=2)
+        self.assertAlmostEqual(by_key["foot_overbridge"]["nearest_km"]["median"], 1.623, places=2)
         self.assertAlmostEqual(by_key["railway_crossing"]["nearest_km"]["median"], 8.02, places=2)
+        # Physical (deduplicated) counts are used; raw OSM element counts are preserved.
+        self.assertEqual(by_key["market"]["mapped_count"], 334)
+        self.assertEqual(by_key["market"]["raw_mapped_count"], 385)
+        self.assertEqual(by_key["school"]["mapped_count"], 851)
+        self.assertEqual(by_key["school"]["raw_mapped_count"], 968)
+        self.assertEqual(by_key["railway_crossing"]["mapped_count"], 277)
+        self.assertEqual(by_key["railway_crossing"]["raw_mapped_count"], 756)
         # Selected comparison for the default view
         sel = p["selected"]
         self.assertEqual(sel["infra"], "market")
         self.assertEqual(sel["threshold_m"], 500)
-        self.assertEqual(sel["near_crashes"], 250)
+        self.assertEqual(sel["near_crashes"], 251)
         self.assertTrue(sel["low_coverage"])
         self.assertIn("spatial association", sel["mix_test_note"].lower())
         mt = sel["mix_test"]
         self.assertTrue(mt["valid"])
-        self.assertAlmostEqual(mt["chi2"], 9.84, places=2)
-        self.assertAlmostEqual(mt["p"], 0.1317, places=4)
+        self.assertAlmostEqual(mt["chi2"], 9.3, places=2)
+        self.assertAlmostEqual(mt["p"], 0.15733, places=4)
         # Crash-level summary tables agree with the trusted spatial total
         all_cat = [r for r in p["by_category"] if r["key"] == "all"][0]
         self.assertEqual(all_cat["all_crashes"], 419)
         self.assertEqual(sum(r["all_crashes"] for r in p["by_category"] if r["key"] != "all"), 419)
         self.assertEqual(sum(r["crashes"] for r in p["by_district"]), 419)
         self.assertEqual(sum(r["crashes"] for r in p["by_hotspot"]), 419)
-        self.assertAlmostEqual(all_cat["near_share_pct"], 59.7, places=1)
+        self.assertAlmostEqual(all_cat["near_share_pct"], 59.9, places=1)
         # Trend across 2015–2026 ignores the year filter; missing years are None
         tr = p["trend"]
         self.assertEqual(tr["years"], list(range(2015, 2027)))
@@ -815,15 +1242,21 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(block["total"][5:], [None] * 7)
             self.assertEqual(block["total"][:5], [25, 104, 95, 97, 98])
             self.assertTrue(all(a <= b for a, b in zip(block["near"][:5], block["total"][:5])))
-        self.assertEqual(tr["thresholds"]["500"]["near"][:5], [16, 56, 58, 53, 67])
+        self.assertEqual(tr["thresholds"]["500"]["near"][:5], [16, 57, 59, 54, 65])
         # Map keeps crashes and mapped features separate
         m = p["map"]
         self.assertEqual(len(m["crashes"]), 419)
-        self.assertEqual(len(m["infra_features"]), 385)
+        self.assertEqual(len(m["infra_features"]), 334)
         self.assertEqual(m["selected_infra"], "market")
         self.assertEqual(m["threshold_m"], 500)
-        self.assertEqual(m["infra_mapped_total"], 385)  # selected type (market) features on map
-        self.assertEqual(h["infra_snapshot"]["feature_count"], 4144)
+        self.assertEqual(m["infra_mapped_total"], 334)  # selected type (market) physical features on map
+        snap = h["infra_snapshot"]
+        self.assertEqual(snap["feature_count"], 3181)
+        self.assertEqual(snap["raw_feature_count"], 4167)
+        self.assertEqual(snap["counts_by_type"]["market"], 334)
+        self.assertEqual(snap["raw_counts_by_type"]["market"], 385)
+        self.assertEqual(snap["schema"], 2)
+        self.assertEqual(len(snap["pbf"]["sha256"]), 64)
         # Limitations shown with the results
         lim = " ".join(p["limitations"]).lower()
         self.assertIn("spatial association only", lim)
@@ -836,7 +1269,7 @@ class ProductionDataTests(unittest.TestCase):
         p = RA.payload_infrastructure(self.bundle, infra="bridge")
         self.assertEqual(p["filters"]["infra"], "bridge")
         self.assertEqual(p["headline"]["selected_infra"], "bridge")
-        self.assertEqual(p["headline"]["near_crashes"], 153)
+        self.assertEqual(p["headline"]["near_crashes"], 186)
         self.assertEqual(p["filters"]["threshold"], 500)
         pb = RA.payload_infrastructure(self.bundle, infra="bus_stop", threshold=250, year=2019)
         self.assertEqual(pb["filters"]["threshold"], 250)
@@ -853,7 +1286,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pbad["filters"]["threshold"], 500)
         p1000 = RA.payload_infrastructure(self.bundle, threshold=1000)
         self.assertEqual(p1000["filters"]["threshold"], 1000)
-        self.assertGreaterEqual(p1000["headline"]["near_crashes"], 250)
+        self.assertGreaterEqual(p1000["headline"]["near_crashes"], 251)
         pnan = RA.payload_infrastructure(self.bundle, threshold=333)
         self.assertEqual(pnan["filters"]["threshold"], 500)
         # Views with no crashes still return a complete, zeroed contract
@@ -874,11 +1307,11 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pm["headline"]["spatial_crashes_used"], 0)
         self.assertEqual(pm["headline"]["near_crashes"], 0)
         self.assertEqual(pm["map"]["crashes"], [])
-        self.assertEqual(len(pm["map"]["infra_features"]), 385)
+        self.assertEqual(len(pm["map"]["infra_features"]), 334)
         self.assertEqual(pm["selected"]["mix_test"]["valid"], False)
         self.assertIn("No crashes", pm["selected"]["mix_test"]["reason"])
         self.assertEqual(pm["trend"]["years"], list(range(2015, 2027)))
-        self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][:5], [16, 56, 58, 53, 67])
+        self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][:5], [16, 57, 59, 54, 65])
         self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][5:], [None] * 7)
         all_cat = [r for r in pm["by_category"] if r["key"] == "all"][0]
         self.assertEqual(all_cat["all_crashes"], 0)
@@ -916,12 +1349,14 @@ class ProductionDataTests(unittest.TestCase):
         dq = p["data_quality"]
         self.assertEqual(dq["counts"]["events_after_dedupe"], 423)
         self.assertEqual(dq["counts"]["hotspot_sites"], 22)
-        self.assertEqual(dq["infrastructure"]["feature_count"], 4144)
+        self.assertEqual(dq["infrastructure"]["feature_count"], 3181)
+        self.assertEqual(dq["infrastructure"]["raw_feature_count"], 4167)
         self.assertEqual(dq["controls"]["status"], "ok")
-        self.assertEqual(dq["controls"]["counts"]["controls"], 22)
-        self.assertEqual(dq["controls"]["counts"]["unmatched_sites"], 0)
+        self.assertEqual(dq["controls"]["counts"]["controls"], 21)
+        self.assertEqual(dq["controls"]["counts"]["unmatched_sites"], 1)
+        self.assertEqual(dq["controls"]["unmatched"][0]["site_id"], "S06")
         self.assertEqual(dq["controls"]["district_source_counts"],
-                         {"nominatim": 21, "nearest_crash_estimate": 1})
+                         {"nominatim": 21})
         self.assertEqual(dq["duplicates_removed"], 0)
         self.assertEqual(dq["read_errors"], [])
         self.assertEqual(p["sources"]["infrastructure"]["status"], "ok")
@@ -1014,8 +1449,11 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         f2 = r.get_json()
         self.assertTrue(f2["available"])
-        self.assertEqual(f2["headline"]["pairs_in_view"], 22)
-        self.assertEqual(f2["headline"]["valid_tests"], 34)
+        self.assertEqual(f2["headline"]["pairs_in_view"], 21)
+        self.assertEqual(f2["headline"]["valid_tests"], 17)
+        self.assertEqual(f2["headline"]["significant_tests_p05"], 6)
+        self.assertEqual(f2["headline"]["significant_tests_fdr05"], 4)
+        self.assertEqual(f2["headline"]["fdr_family_size"], 17)
         n1 = [c for c in f2["comparisons"] if c["key"] == "n1_nearest_m"][0]
         self.assertTrue(n1["context_only"])
         self.assertFalse(n1["test"]["valid"])
@@ -1046,7 +1484,7 @@ class FlaskResearchApiTests(unittest.TestCase):
         f4 = r.get_json()
         self.assertTrue(f4["available"])
         self.assertEqual(f4["headline"]["spatial_crashes_used"], 419)
-        self.assertEqual(f4["headline"]["near_crashes"], 250)
+        self.assertEqual(f4["headline"]["near_crashes"], 251)
 
         r = self.client.get("/api/research/infrastructure?infra=bus_stop&threshold=250&year=2019&district=Cumilla")
         self.assertEqual(r.status_code, 200)

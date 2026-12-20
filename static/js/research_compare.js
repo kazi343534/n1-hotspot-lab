@@ -50,8 +50,19 @@
     if (!test || !test.valid) return '<span class="muted">—</span>';
     var p = Number(test.p);
     var sig = p < 0.05;
+    if (test.descriptive_only) {
+      return '<span class="p-val">' + fmtP(p) + '</span> <span class="muted small">descriptive</span>';
+    }
     return '<span class="p-val' + (sig ? ' is-sig' : '') + '">' + fmtP(p) + '</span>' +
-      (sig ? ' <span class="sig-tag">p&lt;0.05</span>' : '');
+      (sig ? ' <span class="sig-tag">nominal</span>' : '');
+  }
+
+  function qCell(test) {
+    if (!test || !test.valid) return '<span class="muted">—</span>';
+    if (test.q === null || test.q === undefined) return '<span class="muted">—</span>';
+    var q = Number(test.q);
+    return '<span class="p-val' + (q < 0.05 ? ' is-sig' : '') + '">' + fmtP(q) + '</span>' +
+      (q < 0.05 ? ' <span class="sig-tag">FDR&lt;0.05</span>' : '');
   }
 
   function params() {
@@ -82,10 +93,10 @@
     if (p.available) {
       cards = [
         { label: 'Matched pairs in view', value: R.fmtNum(h.pairs_in_view), note: R.fmtNum(h.hotspot_sites_total) + ' hotspot sites · ' + R.fmtNum(h.control_sites_total) + ' controls' },
-        { label: 'Valid paired tests', value: R.fmtNum(h.valid_tests), note: R.fmtNum(h.significant_tests_p05) + ' with p < 0.05 (exploratory)', tone: 'accent' },
+        { label: 'Inferential paired tests', value: R.fmtNum(h.valid_tests), note: R.fmtNum(h.significant_tests_fdr05 || 0) + ' with q < 0.05 (BH FDR) · ' + R.fmtNum(h.significant_tests_p05) + ' nominal p < 0.05', tone: 'accent' },
         { label: 'Land-cover pairs', value: R.fmtNum(h.landcover_pairs_available) + ' / ' + R.fmtNum(h.pairs_in_view), note: 'Same segmentation model on both circles' },
         { label: 'Crash-level crashes', value: R.fmtNum(h.crash_level_crashes), note: R.fmtNum(cl.excluded_untrusted || 0) + ' untrusted geocode(s) excluded' },
-        { label: 'OSM features available', value: R.fmtNum(h.mapped_features_total), note: 'Across the 12 infrastructure types' },
+        { label: 'Physical OSM features', value: R.fmtNum(h.mapped_features_total), note: (h.raw_mapped_features_total ? R.fmtNum(h.raw_mapped_features_total) + ' raw OSM elements · ' : '') + 'deduplicated snapshot' },
         { label: 'Matching distance rule', value: R.fmtNum(h.match_km, 0) + ' km', note: 'Controls stay ≥2 km from any hotspot site' }
       ];
     } else {
@@ -93,7 +104,7 @@
         { label: 'Matched pairs in view', value: '0', note: 'Control sites unavailable' },
         { label: 'Hotspot sites', value: R.fmtNum(h.hotspot_sites_total), note: 'From existing hotspot builds' },
         { label: 'Crash-level crashes', value: R.fmtNum((cl.groups || []).reduce(function (a, g) { return a + Number(g.crashes || 0); }, 0)), note: 'Contrast still works without controls' },
-        { label: 'Valid paired tests', value: '—', note: 'Needs matched controls', tone: 'accent' },
+        { label: 'Inferential paired tests', value: '—', note: 'Needs matched controls', tone: 'accent' },
         { label: 'Land-cover pairs', value: '—', note: 'Needs matched controls' },
         { label: 'Latest built year', value: R.esc(h.latest_year === null || h.latest_year === undefined ? '—' : h.latest_year), note: (h.available_years || []).join(', ') || 'No built years' }
       ];
@@ -110,12 +121,21 @@
         ' The crash-level inside-vs-outside hotspot contrast below still works from the existing build outputs.');
     } else {
       var h = p.headline || {};
+      var cm = p.controls_meta || {};
+      var unmatched = cm.unmatched || [];
+      if (unmatched.length) {
+        html += R.notice('warn', '<strong>' + unmatched.length + ' hotspot site' + (unmatched.length === 1 ? '' : 's') +
+          ' could not be matched.</strong> ' + unmatched.map(function (u) {
+            return R.esc(u.site_id || 'site') + ': ' + R.esc(u.reason || 'no district-verified control');
+          }).join('; ') + '. These sites are excluded from paired comparisons rather than relabelled to a district the geocoder contradicts.');
+      }
       if (!h.pairs_in_view) html += R.notice('info', 'No matched pairs satisfy the current district / section / setting filters.');
       if (h.pairs_in_view && h.landcover_pairs_available < h.pairs_in_view) {
         html += R.notice('warn', 'Land-cover comparisons cover ' + h.landcover_pairs_available + ' of ' + h.pairs_in_view + ' pairs; missing control segmentation is reported as unavailable, never estimated.');
       }
       var notes = (p.notes || []);
-      if (notes.length) html += R.notice('info', '<strong>Exploratory design.</strong> ' + R.esc(notes[2] || notes[0]));
+      var exploratory = find(notes, function (n) { return /exploratory/i.test(n); });
+      if (exploratory) html += R.notice('info', '<strong>Exploratory design.</strong> ' + R.esc(exploratory));
     }
     box.innerHTML = html;
     var note = el('compareFilterNote');
@@ -393,28 +413,32 @@
       if (c.availability === 'unavailable') extra = '<div class="cell-sub">' + R.esc(c.reason || test.reason || 'Unavailable') + '</div>';
       else if (c.availability === 'partial') extra = '<div class="cell-sub">Partial: ' + R.fmtNum(c.n_available, 0) + ' of ' + R.fmtNum(c.n_pairs, 0) + ' pairs</div>';
       else if (c.low_coverage) extra = '<div class="cell-sub cell-warn">Low OSM coverage</div>';
-      if (c.selection_related) extra += '<div class="cell-sub">Selection-related · descriptive</div>';
-      if (c.context_only) extra += '<div class="cell-sub cell-warn">Context only — coordinate construction artifact, not tested</div>';
+      if (c.setting_proxy_overlap) extra += '<div class="cell-sub cell-warn">Descriptive only — circular with setting match</div>';
+      else if (c.selection_related) extra += '<div class="cell-sub">Selection-related · descriptive only</div>';
+      else if (c.context_only) extra += '<div class="cell-sub cell-warn">Context only — coordinate construction artifact, not tested</div>';
       if (!c.availability || c.availability === 'unavailable') {
         return '<tr class="row-unavailable">' +
           '<td><strong>' + R.esc(c.label) + '</strong><div class="cell-sub">' + R.esc(c.unit || '') + '</div></td>' +
-          '<td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>' +
+          '<td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td>—</td><td>—</td>' +
           '<td>' + avail + extra + '</td></tr>';
       }
       var unit = c.unit || '';
+      var testNote = (!test.valid && test.reason) ? '<div class="cell-sub">' + R.esc(test.reason) + '</div>' : '';
       return '<tr>' +
         '<td><strong>' + R.esc(c.label) + '</strong><div class="cell-sub">' + R.esc(unit) + (c.n_pairs ? ' · ' + R.fmtNum(c.n_available, 0) + ' of ' + R.fmtNum(c.n_pairs, 0) + ' pairs' : '') + '</div>' + (extra && (c.availability === 'measured' || c.availability === 'partial') ? extra : '') + '</td>' +
         '<td class="num" data-sort-value="' + hs.median + '">' + fmtVal(hs.median) + ' <span class="muted">med</span><div class="cell-sub">mean ' + fmtVal(hs.mean) + '</div></td>' +
         '<td class="num" data-sort-value="' + cs.median + '">' + fmtVal(cs.median) + ' <span class="muted">med</span><div class="cell-sub">mean ' + fmtVal(cs.mean) + '</div></td>' +
         '<td class="num" data-sort-value="' + c.diff_median + '">' + fmtVal(c.diff_median) + (c.pct_diff_median !== null && c.pct_diff_median !== undefined ? ' <span class="muted">(' + (c.pct_diff_median > 0 ? '+' : '') + R.fmtNum(c.pct_diff_median, 1) + '%)</span>' : '') + '</td>' +
         '<td class="num">' + R.fmtNum(c.hotspot_higher, 0) + ' / ' + R.fmtNum(c.hotspot_lower, 0) + ' / ' + R.fmtNum(c.ties, 0) + '<div class="cell-sub">H&gt;C · H&lt;C · tie</div></td>' +
-        '<td>' + pCell(test) + (!test.valid && test.reason ? '<div class="cell-sub">' + R.esc(test.reason) + '</div>' : '') + '</td>' +
+        '<td>' + pCell(test) + testNote + '</td>' +
+        '<td>' + qCell(test) + '</td>' +
         '<td>' + avail + extra + '</td></tr>';
     }).join('');
     wrap.innerHTML = '<table class="data-table research-table" id="comparisonsTable"><thead><tr>' +
       '<th scope="col">Metric</th><th scope="col" class="num">Hotspot median</th><th scope="col" class="num">Control median</th>' +
       '<th scope="col" class="num">Difference (H − C)</th><th scope="col" class="num">Pairs H&gt;C / H&lt;C / tie</th>' +
-      '<th scope="col">Wilcoxon p</th><th scope="col">Availability</th></tr></thead><tbody>' + body + '</tbody></table>';
+      '<th scope="col">Wilcoxon p</th><th scope="col">BH q (FDR)</th><th scope="col">Availability</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<p class="table-hint muted small">Inferential tests: two-sided paired Wilcoxon signed-rank; q-values are Benjamini-Hochberg FDR-adjusted across all valid inferential tests. Descriptive, circular and context-only rows are shown without tests.</p>';
   }
 
   function renderPairsTable(p) {
@@ -514,6 +538,7 @@
       R.popupRow('District source', R.esc(m.district_source || '—') + (cm.district_source_counts ? ' (' + Object.keys(cm.district_source_counts).map(function (k) { return k + ': ' + cm.district_source_counts[k]; }).join(', ') + ')' : '')) +
       R.popupRow('Setting proxy', R.esc(m.setting_proxy || '—')) +
       R.popupRow('Land cover', R.esc(m.landcover || '—') + (cm.landcover_status_counts ? ' (' + Object.keys(cm.landcover_status_counts).map(function (k) { return k + ': ' + cm.landcover_status_counts[k]; }).join(', ') + ')' : '')) +
+      (cm.unmatched && cm.unmatched.length ? R.popupRow('Unmatched sites', R.esc(cm.unmatched.map(function (u) { return (u.site_id || 'site') + ' — ' + (u.reason || 'no district-verified control'); }).join('; '))) : '') +
       R.popupRow('Generated', R.esc(R.fmtDate(cm.generated_at))) +
       '</dl>' +
       (notes.length ? '<ul class="research-note-list">' + notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>' : '');
@@ -534,8 +559,8 @@
       { label: 'Crashes outside hotspot circles', value: R.fmtNum(gout.crashes), note: R.fmtNum(gout.deaths) + ' deaths · ' + R.fmtNum(gout.injuries) + ' injuries' },
       { label: 'Deaths per 100 — inside', value: R.fmtNum(gin.deaths_per_100_crashes, 1), note: 'Mean severity ' + R.fmtNum(gin.mean_severity, 2), tone: 'accent' },
       { label: 'Deaths per 100 — outside', value: R.fmtNum(gout.deaths_per_100_crashes, 1), note: 'Mean severity ' + R.fmtNum(gout.mean_severity, 2) },
-      { label: 'Deaths per crash difference', html: pCell(tests.deaths_per_crash), note: 'Mann–Whitney U, two-sided' },
-      { label: 'Severity difference', html: pCell(tests.severity), note: 'Mann–Whitney U on mean severity' }
+      { label: 'Deaths per crash difference', html: pCell(tests.deaths_per_crash), note: 'Mann–Whitney U · descriptive only, not an inferential test' },
+      { label: 'Severity difference', html: pCell(tests.severity), note: 'Mann–Whitney U · descriptive only, not an inferential test' }
     ]);
 
     // groups table
@@ -556,20 +581,20 @@
       { key: 'deaths_per_crash', label: 'Deaths per crash (inside vs outside)' },
       { key: 'severity', label: 'Crash severity score (inside vs outside)' }
     ];
-    el('crashTestsWrap').innerHTML = '<div class="eyebrow">Statistical tests</div><h3>Inside vs outside exported circles</h3>' +
+    el('crashTestsWrap').innerHTML = '<div class="eyebrow">Descriptive group contrasts</div><h3>Inside vs outside exported circles (not inferential tests)</h3>' +
       testDefs.map(function (td) {
         var t = tests[td.key] || {};
         var stat = '';
         if (t.valid) {
-          if (td.key === 'category_mix') stat = 'χ² = ' + R.fmtNum(t.chi2, 2) + ' · df ' + R.fmtNum(t.dof) + ' · p = ' + fmtP(t.p) + (t.expected_lt_5_pct !== undefined ? ' · ' + R.fmtNum(t.expected_lt_5_pct, 1) + '% cells expected &lt; 5' : '');
-          else stat = (t.test || 'Mann–Whitney U') + ' · statistic ' + R.fmtNum(t.statistic, 1) + ' · p = ' + fmtP(t.p);
+          if (td.key === 'category_mix') stat = 'χ² = ' + R.fmtNum(t.chi2, 2) + ' · df ' + R.fmtNum(t.dof) + ' · descriptive p = ' + fmtP(t.p) + (t.expected_lt_5_pct !== undefined ? ' · ' + R.fmtNum(t.expected_lt_5_pct, 1) + '% cells expected &lt; 5' : '');
+          else stat = (t.test || 'Mann–Whitney U') + ' · statistic ' + R.fmtNum(t.statistic, 1) + ' · descriptive p = ' + fmtP(t.p);
         } else {
           stat = t.reason || 'Not enough data for this test.';
         }
         return '<div class="test-row"><div><strong>' + R.esc(td.label) + '</strong><div class="cell-sub">' + R.esc(t.test || (td.key === 'category_mix' ? 'Chi-square test of independence' : 'Mann–Whitney U (two-sided)')) + '</div></div>' +
-          '<div class="test-result">' + (t.valid ? stat : '<span class="muted">' + R.esc(stat) + '</span>') + (t.valid && t.p < 0.05 ? ' <span class="sig-tag">p&lt;0.05</span>' : '') + '</div></div>';
+          '<div class="test-result">' + (t.valid ? stat : '<span class="muted">' + R.esc(stat) + '</span>') + '</div></div>';
       }).join('') +
-      '<p class="muted small">These tests are exploratory and describe crashes inside vs outside exported hotspot circles. They are not adjusted for exposure, road type or selection into the hotspot list.</p>';
+      '<p class="muted small">Descriptive only: hotspot circles were selected for crash clustering, so these inside-vs-outside contrasts are selection-related. The p-values describe group separation and are not reported as inferential significance tests.</p>';
 
     // chart of mixes
     if (!gin.crashes || !gout.crashes) {

@@ -222,15 +222,21 @@ def _geom_key(lat: float, lon: float) -> str:
 
 # --------------------------------------------------------------------------- selection
 def select_controls(sites: list[dict], cands: list[dict], geocode_fn,
-                    attempts_per_site: int = 14) -> tuple[list[dict], list[dict]]:
-    """Greedy 1:1 matching on district + section + setting.
+                    attempts_per_site: int = 25) -> tuple[list[dict], list[dict]]:
+    """Greedy 1:1 matching on Nominatim-verified district + section + setting.
 
     ``geocode_fn(candidate)`` returns ``{"district": ..., "district_raw": ...}``
-    (or an error dict).  Returns (matches, unmatched_sites).
+    (or an error dict / ``{"district": None}``).  A candidate whose reverse
+    geocode names an explicit different district is rejected permanently and is
+    never used as a fallback, even when its rough (nearest-crash) district
+    matches the site.  The rough nearest-crash estimate is only used, flagged
+    as ``nearest_crash_estimate``, when geocoding is unavailable (error or no
+    district) for a candidate whose rough district does match.
     """
     selected: list[dict] = []
     unmatched: list[dict] = []
     used_ids: set[int] = set()
+    geocoded: dict[int, dict] = {}
 
     def far_from_selected(c) -> bool:
         for s in selected:
@@ -240,35 +246,41 @@ def select_controls(sites: list[dict], cands: list[dict], geocode_fn,
         return True
 
     for site in sorted(sites, key=lambda s: s["id"]):
-        pool = [c for i, c in enumerate(cands)
+        pool = [(i, c) for i, c in enumerate(cands)
                 if i not in used_ids and far_from_selected(c)
                 and c["section"] == site.get("section")
                 and c["setting"] == site.get("setting")]
         if not pool:
             unmatched.append({"site_id": site["id"], "reason": "no candidate in same section + setting"})
             continue
-        pool.sort(key=lambda c: (0 if c.get("rough_district") == site["district"] else 1,
-                                 ra.haversine_km(c["lat"], c["lon"], site["lat"], site["lon"])))
+        pool.sort(key=lambda ic: (0 if ic[1].get("rough_district") == site["district"] else 1,
+                                   ra.haversine_km(ic[1]["lat"], ic[1]["lon"], site["lat"], site["lon"])))
         chosen = None
-        attempts = 0
-        for c in pool:
-            if attempts >= attempts_per_site:
-                break
-            # Skip candidates that sit almost on top of a previous attempt.
-            attempts += 1
-            geo = geocode_fn(c)
-            district = (geo or {}).get("district")
-            if district and district == site["district"]:
-                chosen = (c, district, (geo or {}).get("district_raw"), "nominatim")
-                break
+        fallback = None
+        conflicts = 0
+        for ci, c in pool[:attempts_per_site]:
+            if ci in geocoded:
+                geo = geocoded[ci]
+            else:
+                geo = geocode_fn(c) or {}
+                geocoded[ci] = geo
+            district = geo.get("district")
+            if district:
+                if district == site["district"]:
+                    chosen = (c, district, geo.get("district_raw"), "nominatim")
+                    break
+                conflicts += 1
+                continue
+            # Geocoding unavailable for this candidate.  It may serve as a
+            # flagged rough-district estimate only if the rough district matches.
+            if fallback is None and c.get("rough_district") == site["district"]:
+                fallback = c
+        if chosen is None and fallback is not None:
+            chosen = (fallback, fallback["rough_district"], None, "nearest_crash_estimate")
         if chosen is None:
-            # Nominatim unavailable or no geocoded candidate: fall back to the
-            # nearest-crash district estimate for the best candidate, flagged.
-            est = next((c for c in pool if c.get("rough_district") == site["district"]), None)
-            if est is not None:
-                chosen = (est, est["rough_district"], None, "nearest_crash_estimate")
-        if chosen is None:
-            unmatched.append({"site_id": site["id"], "reason": "no geocoded candidate matched district"})
+            reason = ("no Nominatim-verified candidate in same district (rough estimate rejected: geocode contradicted)"
+                      if conflicts else "no geocoded candidate matched district")
+            unmatched.append({"site_id": site["id"], "reason": reason})
             continue
         c, district, district_raw, source = chosen
         c_idx = next(i for i, cc in enumerate(cands) if cc is c)
@@ -564,10 +576,10 @@ def build(data_dir: Path | None = None, use_landcover: bool = True, force_geocod
         "min_distance_to_hotspot_km": MIN_HOTSPOT_KM,
         "min_separation_between_controls_km": MIN_CONTROL_KM,
         "matching": "1:1 on district + highway section + urban/rural OSM-proxy setting; nearest candidate to the matched hotspot preferred",
-        "district_source": "Nominatim reverse geocoding (zoom=10, state_district), fallback nearest-crash district labelled as estimate",
-        "setting_proxy": f"urban if mapped school/market/bus stop/fuel/commercial points within 500 m >= {ra.URBAN_POI_500_THRESHOLD}, else rural",
+        "district_source": "Nominatim reverse geocoding (zoom=10, state_district). A candidate whose explicit Nominatim geocode names a different district is rejected and never used as a fallback; nearest-crash district is used, labelled nearest_crash_estimate, only when geocoding is unavailable for that candidate",
+        "setting_proxy": f"urban if mapped school/market/bus stop/fuel/commercial features within 500 m >= {ra.URBAN_POI_500_THRESHOLD}, else rural (same deduplicated OSM snapshot and exact geometry distances as hotspot sites)",
         "road_geometry": "same function as hotspot sites (N1 centreline within a 2 km buffer, degrees per km)",
-        "infrastructure": "same OSM snapshot and 250/500/1000 m catchment counts as hotspot sites",
+        "infrastructure": "same deduplicated OSM snapshot and exact great-circle 250/500/1000 m catchment counts as hotspot sites",
         "landcover": "satellite_segmentation model, circle radius and imagery year of the matched hotspot's latest segmentation row (cached)",
     }
     payload = {
@@ -582,6 +594,7 @@ def build(data_dir: Path | None = None, use_landcover: bool = True, force_geocod
         "notes": [
             "Controls are non-hotspot N1 road locations matched to hotspot sites on district, highway section and OSM-proxy urban/rural setting; they are not certified 'safe' sites.",
             "Each control is at least 2 km from every tracked hotspot site and at least 2 km from other selected controls.",
+            "District match requires a Nominatim reverse-geocode result equal to the hotspot site's district; an explicit conflicting geocode rejects the candidate, and the nearest-crash estimate is used only when geocoding is unavailable.",
             "Land cover uses the matched hotspot circle radius and imagery year so shares are comparable; cached under data/research/control_landcover_cache.json.",
         ],
         "sites": controls,

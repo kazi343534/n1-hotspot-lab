@@ -66,6 +66,37 @@ The local site is seeded with five years: **2015**, **2016**, **2017**,
 **2018** and **2019**. They are marked “Sample” and can be deleted like any
 other dataset.
 
+### Share a public link with ngrok (optional)
+
+`run_public.sh` starts the site if it is not already running and opens an
+ngrok HTTPS tunnel, so other people can use the app without installing
+anything. The Flask app itself stays bound to `127.0.0.1`.
+
+```bash
+# One-time: install ngrok and add your free authtoken
+brew install ngrok/ngrok/ngrok
+ngrok config add-authtoken <YOUR_TOKEN>
+
+# Share the site on a random public URL
+./run_public.sh
+
+# Require a login and reuse a reserved domain
+NGROK_BASIC_AUTH='demo:secret' NGROK_DOMAIN=your-name.ngrok-free.app ./run_public.sh
+
+# Use a different local port if 5005 is busy
+PORT=5006 ./run_public.sh
+```
+
+The script prints the public URL and keeps the tunnel open until `Ctrl-C`. If
+the app was already running, it leaves the app up when the tunnel closes; if
+the script started the app, it stops both.
+
+**Security note:** the app has no user accounts. Without
+`NGROK_BASIC_AUTH`, anyone with the link can view pages and use the upload /
+build endpoints. Use basic auth (or ngrok's dashboard access controls) and
+close the tunnel when you are done. The ngrok authtoken stays in your own
+ngrok configuration, not in this repository.
+
 ---
 
 ## Run online on Render (free)
@@ -344,61 +375,114 @@ hotspot status.
 ### 2. Hotspots vs matched non-hotspot controls
 
 Each of the 22 tracked hotspot sites (`S01`–`S22`) is matched 1:1 to a
-non-hotspot N1 control (`C01`–`C22`) in `data/research/control_sites.json` on
-the same district, highway section and urban/rural OSM proxy. Controls are
-resampled N1 centreline points more than 2 km from every hotspot and at least
-2 km from one another; 21 district labels come from cached Nominatim reverse
-geocoding and 1 is a flagged nearest-crash estimate. The module compares 53
-metrics — 4 road-geometry, 36 infrastructure (12 types × 250/500/1000 m), 9
-land-cover shares, 4 crash-burden figures — with paired two-sided Wilcoxon
-tests. 34 comparisons are valid and 14 have p < 0.05 (`n1_nearest_m` is shown
-as context only because hotspot coordinates are crash centroids while controls
-lie on the centreline; area-crash counts are marked selection-related). Example
-findings with n = 22: higher mapped building share (median 7.8% vs 3.3%,
-p = 0.014), lower cropland (18.2% vs 40.0%, p = 0.0013), and more markets
-within 250 m (p = 0.002). Crash-level contrast uses 419 trusted-geocode crashes:
-174 inside exported hotspot sites vs 245 outside (242.0 vs 182.9 deaths per
-100 crashes, Wilcoxon p = 0.0008). Road width, median width, traffic volume and
-speed limits are **not available** and are listed explicitly as unavailable
-rather than estimated.
+non-hotspot N1 control in `data/research/control_sites.json` on the same
+district, highway section and urban/rural OSM proxy. Controls are resampled N1
+centreline points more than 2 km from every hotspot and at least 2 km from one
+another. In the current build **21 pairs are matched** (`C01`–`C21`); **S06 is
+unmatched** because no candidate in its district passed Nominatim verification
+(a rough nearest-crash estimate was rejected when Nominatim contradicted the
+district; a candidate is never relabelled to the hotspot's district). All 21
+matched controls are Nominatim-verified and have `landcover_status = ok`.
+
+The module compares **53 metrics** — 4 road-geometry, 36 infrastructure
+(12 types × 250/500/1000 m), 9 land-cover shares, 4 crash-burden figures — with
+two-sided paired Wilcoxon signed-rank tests on valid pair differences (at least
+5 non-zero pairs) and Benjamini–Hochberg FDR across the 17-test family.
+**17 inferential tests are valid; 6 have nominal p < 0.05 and 4 survive
+BH-FDR q < 0.05**:
+
+- lower cropland share (median 15.99% vs 40.88%, p = 0.000041, q = 0.000697);
+- higher mapped built-up proxy share (11.96% vs 5.56%, p = 0.000901, q = 0.007659);
+- higher mapped building share (8.26% vs 3.22%, p = 0.002857, q = 0.01619);
+- more mapped bridges within 1,000 m (median 1 vs 0, mean 1.095 vs 0.429,
+  p = 0.01123, q = 0.047727, 13 non-zero pairs).
+
+Two nominal-only results do **not** survive FDR: foot overbridges within 500 m
+(p = 0.015625, q = 0.053125, 7 non-zero pairs) and grass share (p = 0.04208,
+q = 0.119227). Fifteen low-count infrastructure contrasts have fewer than 5
+non-zero pairs and are **not tested**. Twenty-one comparisons are **descriptive
+only**: 15 circular POI rows (bus stop, market, school, fuel station and
+commercial area are used to define the urban/rural setting) and 6 context rows
+(N1 length and nearest distance because hotspot points are crash centroids
+while controls lie on the centreline; area crash/death/injury counts because
+hotspots were selected for crash clustering). Crash-level contrast uses the 419
+trusted-geocode crashes: 174 inside exported hotspot sites vs 245 outside
+(242.0 vs 182.9 deaths per 100 crashes, two-sided Mann–Whitney p = 0.00075;
+severity p = 0.00044; category-mix chi-square 7.44, df = 6, p = 0.28248). It is
+marked descriptive only because hotspots were selected for crash clustering and
+the outside group includes crashes near hotspots outside the exported circles;
+those p-values describe separation, not an inferential effect. Road width,
+median width, traffic volume and speed limits are **not available** and are
+listed explicitly as unavailable rather than estimated.
 
 ### 3. Year-by-year hotspot change and ranking
 
-Hotspot rows are matched across years within 1 km into 22 sites, keeping at
-most one row per site per year. A site's status is computed at the latest
-available year from its presence in the exported top list and its hotspot
-crash count versus its peak. In the 2015–2019 build: 5, 7, 7, 7 and 7 hotspots
-per year; at the latest year 2019, 1 site is persistent, 2 declining, 4
-emerging (S10, S14, S15, S18) and 15 disappeared. Comparing the 2019 and 2018
-rankings, S10, S14, S15 and S18 are new and S02, S03, S09 and S19 dropped out.
-The tracked 1 km area around all sites held 52 of the 99 N1 crashes in 2019
-(52.5%). The page includes yearly rankings for all 12 years (7 as “No built
-dataset”), a Location × Year matrix, a tracked-versus-N1 trend, status
-definitions and a click-through site profile drawer (yearly table, area vs
-hotspot chart, land cover, infrastructure, road geometry, crash categories).
+Hotspot rows are matched across years within 1 km into 22 sites and 33
+hotspot-year rows, keeping at most one row per site per year. A site's status
+is computed at the latest available year from its presence in the exported top
+list and its hotspot crash count versus its peak. In the 2015–2019 build: 5, 7,
+7, 7 and 7 hotspots per year; at the latest year 2019, 1 site is persistent, 2
+declining, 4 emerging (S10, S14, S15, S18) and 15 disappeared. Comparing the
+2019 and 2018 rankings, S10, S14, S15 and S18 are new and S02, S03, S09 and S19
+dropped out. The tracked 1 km area around all sites held 52 of the 98 trusted
+geocoded N1 crashes in 2019 (**53.1%**; 99 built crashes minus 1 untrusted,
+excluded from both numerator and denominator and reported on the page). The
+focus tracked-area count/share respects the current site filters (`district`,
+`section`, `status`, `only`), while exported rankings stay global. The page
+includes yearly rankings for all 12 years (7 as “No built dataset”), a
+Location × Year matrix, a tracked-versus-N1 trend, status definitions and a
+click-through site profile drawer (yearly table, area vs hotspot chart, land
+cover, infrastructure, road geometry, crash categories).
 **“Disappeared” only means the site is not in the latest exported top list; it
 is not proof of safety**, and the site's real 1 km area crash counts stay
 visible.
 
 ### 4. Accident type and road-infrastructure relationships
 
-A dated OpenStreetMap snapshot (`data/research/infrastructure_osm.json`, built
-from the Geofabrik Bangladesh PBF) contributes 4,144 mapped features in the
-corridor: 3,707 across 12 infrastructure types plus 437 residential/place
-context points for the urban proxy. For every trusted crash, straight-line
-distance to the nearest mapped feature of each type is computed; the page
-uses thresholds of 100 m, 250 m, 500 m and 1 km. Spatial statistics use the
-419 crashes with trusted geocodes (4 untrusted records are excluded and shown
-as excluded). Default view: market within 500 m holds 250 of 419 crashes
-(59.7%, 508 deaths, 767 injuries); its category mix difference is not
-significant (chi-square 9.84, p = 0.13). Median nearest distance is 0.36 km for
-markets, 0.38 km for bus stops, 0.73 km for bridges and 8.02 km for railway
-crossings. The page has an infrastructure table across all four thresholds,
-category/district/hotspot breakdowns, 2015–2026 trend, Leaflet map of crashes
-and selected features, and low-coverage warnings. **Everything here is a
-spatial association, not a causal effect.** Low-coverage types (U-turns,
+A dated OpenStreetMap snapshot (`data/research/infrastructure_osm.json`,
+schema 2, built from the Geofabrik Bangladesh PBF) contributes **3,181
+deduplicated physical features** from **4,167 raw mapped elements** (986
+duplicates or component members merged). It holds **2,732 features across 12
+infrastructure types** plus **449 context points** (437 residential areas and
+12 place/town points) used only for the urban/rural proxy. Raw → deduplicated
+counts per type: railway crossings 756 → 277, bridges 321 → 209, flyovers
+51 → 8, foot overbridges 124 → 99, toll plazas 22 → 10, intersections
+198 → 169, U-turns 4 → 4, bus stops 485 → 402, markets 385 → 334, schools
+968 → 851, fuel stations 375 → 341 and commercial areas 29 → 28. The snapshot
+records its provenance: PBF `bangladesh-latest.osm.pbf` (356,362,755 bytes,
+SHA-256 `8bd43207c279fd61778b1a0daf92d4c9a78c7fb4bf2daf3cb0bc121c62d2a300`,
+OSM base timestamp `2026-12-16T21:21:18Z`, replication sequence 4971, osmium
+1.16.0), © OpenStreetMap contributors, ODbL 1.0.
+
+For every trusted crash, straight-line great-circle distance to the nearest
+mapped feature of each type is computed from real point/line/polygon geometry,
+not from feature centroids; a crash inside a mapped polygon has distance 0
+(only 3 crash–type pairs are zero, all crashes inside mapped intersection
+polygons). Representative label coordinates are computed from geometry (polygon
+area centroid, polyline half-length midpoint or point; multipart features
+weighted by area/length), while every distance query uses the full geometry.
+
+The page uses thresholds of 100 m, 250 m, 500 m and 1 km. Spatial statistics
+use the 419 crashes with trusted geocodes (4 untrusted records are excluded and
+shown as excluded). Default view: markets within 500 m hold 251 of 419 crashes
+(59.9%, 513 deaths, 764 injuries); their category-mix difference is exploratory
+and not significant (chi-square 9.30, df = 6, p = 0.15733; 21.4% of expected
+cells below 5). Median nearest distance is 0.344 km for markets, 0.383 km for
+bus stops, 0.401 km for schools, 0.467 km for fuel stations, 0.613 km for
+bridges, 1.623 km for foot overbridges and 8.02 km for railway crossings. At
+500 m, 238 crashes are near a mapped school, 218 near a bus stop, 218 near a
+fuel station, 186 near a bridge, 105 near a foot overbridge and 31 near a
+railway crossing (mapped feature counts: 851, 402, 341, 209, 99 and 277
+respectively). The page has an infrastructure table across all four thresholds,
+category/district/hotspot breakdowns, a 2015–2026 trend (trusted spatial
+crashes only: 2015–2019 totals 25, 104, 95, 97, 98; near-market-500 m 16, 57,
+59, 54, 65; 2020–2026 stay missing; the year filter is not applied to the
+trend, while district, category and hotspot filters are), a Leaflet map of
+crashes and selected features, and low-coverage warnings. **Everything here is
+a spatial association, not a causal effect.** Low-coverage types (U-turns,
 commercial areas, intersections, markets) are flagged because OSM mapping is
-partial.
+partial; mapped counts are minimum mapped counts, not a complete inventory, and
+OSM mapping completeness cannot be field-verified here.
 
 ### Shared rules and reused components
 
@@ -406,8 +490,11 @@ partial.
   1 km site-area radius; 250/500/1000 m infrastructure catchments; 100/250/500/1000 m
   crash-distance thresholds; highway sections north ≥ 23.25°N, central
   22.90–23.25°N, south < 22.90°N; urban if at least 3 mapped school / market /
-  bus stop / fuel station / commercial points lie within 500 m, otherwise
-  rural (an OSM proxy, not an administrative classification).
+  bus stop / fuel station / commercial features lie within 500 m, otherwise
+  rural (an OSM proxy, not an administrative classification). F3 tracked-area
+  shares use trusted geocoded crashes in both numerator and denominator; F4
+  distances use trusted spatial crashes only and real feature geometry, and its
+  trend ignores the year filter.
 - **Reused existing pieces, not rebuilt:** the existing Flask app, dataset
   store and build outputs (`n1_events_clean.csv`, `build.json`), hotspot sites
   and their cached land-cover segmentation, `road_cache_N1.json`, the base
@@ -422,7 +509,9 @@ partial.
   are kept separate; counts are never fabricated, missing years and missing
   files produce explicit “No built dataset” / “unavailable” messages; original
   raw values stay intact; identical-model land cover is compared for controls;
-  untrusted geocodes never enter spatial calculations.
+  untrusted geocodes never enter spatial calculations; inferential, descriptive
+  and circular comparisons are labelled separately; OSM coverage is reported
+  as mapped minimum counts.
 
 ### Regenerating the research snapshots
 
@@ -430,11 +519,13 @@ partial.
 deployment) rather than committed:
 
 ```bash
-# 1) OSM infrastructure snapshot -> data/research/infrastructure_osm.json
+# 1) OSM infrastructure snapshot (schema 2) -> data/research/infrastructure_osm.json
 #    Needs `python -m pip install osmium`; downloads the Geofabrik Bangladesh
-#    extract unless --pbf points to a local copy.
+#    extract unless --pbf points to a local copy. A full PBF parse takes ~10 min
+#    and writes deduplicated physical features, real geometry, per-type raw and
+#    physical counts and PBF SHA-256/timestamp provenance.
 ../n1env/bin/python3 research_osm_fetch.py
-# or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-latest.osm.pbf
+# or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-latest.osm.pbf --out /path/to/output.json
 
 # 2) Matched control sites -> data/research/control_sites.json (+ caches)
 #    Reads road_cache_N1.json, the OSM snapshot and existing hotspot land cover;
@@ -455,11 +546,13 @@ hub shows the source status.
 ../n1env/bin/python3 -m unittest tests.test_research -v
 ```
 
-34 `unittest` tests cover the classifier rules and cache safety, clustering,
-status rules, synthetic and production control-matching constraints, all four
-module payloads and filters, the hub, strict JSON responses, all five research
-pages/APIs and the existing pages/routes/assets. Pure rule tests always run;
-production-data tests skip cleanly when `data/` is absent.
+49 `unittest` tests cover the classifier rules and cache safety, clustering,
+status rules, synthetic and production control-matching constraints,
+polygon-centroid/representative-point precision and snapshot schema-2 counts
+and geometry grounding, all four module payloads and filters, the hub, strict
+JSON responses, all five research pages/APIs and the existing
+pages/routes/assets. Pure rule tests always run; production-data tests skip
+cleanly when `data/` is absent.
 
 ### Data limitations
 
@@ -467,23 +560,40 @@ production-data tests skip cleanly when `data/` is absent.
   are explicit gaps. `sample_data/n1_2012_2026_snapshot.csv` is for temporary
   tests and is never loaded as production data.
 - Four of 423 crash records lack trusted geocodes and are excluded from all
-  spatial work (F2 crash-level, F3 area counts, F4); they remain in F1's
-  aspatial classification totals. Deduplication removed 0 records in the
-  current build.
-- The OSM infrastructure snapshot is a single dated extract with partial
-  coverage; U-turns, commercial areas, intersections and markets are
-  low-coverage types and counts are minimum mapped counts, not a complete
-  inventory. Road width, median width, traffic volume and speed limits are not
-  available in the source data.
+  spatial work (F2 crash-level, F3 area counts and shares, F4); they remain in
+  F1's aspatial classification totals. Crash-record deduplication removed 0
+  records in the current build.
+- The OSM infrastructure snapshot is a single dated extract (OSM base
+  `2026-12-16T21:21:18Z`) with partial coverage: **4,167 raw mapped elements
+  were deduplicated to 3,181 physical features (986 merged/removed)**. OSM
+  mapping completeness and ground truth **cannot be verified in the field**;
+  mapped counts are minimum mapped counts, not a complete inventory. U-turns,
+  commercial areas, intersections and markets are low-coverage types. Road
+  width, median width, traffic volume and posted speed limits are not available
+  in the source data and are listed as unavailable rather than estimated.
+  Representative label coordinates come from geometry (area centroid /
+  half-length midpoint / point; multipart weighted average) and may fall
+  outside an individual part of a multipart feature, though inside its combined
+  bounding box; all distance calculations use the full point/line/polygon
+  geometry.
 - Urban/rural setting is an OSM POI proxy; land-cover shares come from a
   pretrained segmentation model, not ground survey; the N1 land cover is
-  inferred.
-- Module 2 has only 22 matched pairs and paired tests are exploratory; the
+  inferred. District matching in F2 relies on Nominatim reverse geocoding and
+  cannot be field-verified beyond the returned district.
+- Module 2 has **21 matched pairs (S06 unmatched)** and paired tests are
+  exploratory: only 17 inferential tests are valid, BH-FDR q-values are computed
+  within that 17-test family, 21 comparisons are descriptive only (15 circular
+  with the urban/rural proxy) and 15 low-count infrastructure contrasts are not
+  tested. Crash-level p-values are descriptive separation only. The
   hotspot/control comparison is an observational contrast, not a causal
-  evaluation. Module 4 reports spatial associations only.
+  evaluation. Module 4 reports spatial associations only; category-mix
+  chi-square tests are exploratory with expected cells below 5, and the F4
+  trend ignores the year filter.
 - Hotspot status labels (“persistent”, “declining”, “emerging”,
   “disappeared”) describe presence in the exported top lists and hotspot crash
-  counts; they do not prove that a location is safe or unsafe.
+  counts; they do not prove that a location is safe or unsafe. F3 tracked-area
+  shares use trusted geocoded crashes in both numerator and denominator and
+  show the excluded untrusted count.
 
 ---
 
@@ -551,6 +661,7 @@ n1_hotspot_web/
 │   ├── tmp/             transient uploads
 │   └── app.log
 ├── run.sh
+├── run_public.sh        start the app + ngrok public tunnel (optional)
 └── start.command
 ```
 

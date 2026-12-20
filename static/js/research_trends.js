@@ -59,7 +59,7 @@
     var h = p.headline || {};
     var fs = h.status_counts_filtered || {};
     var focus = p.focus_year || {};
-    var tracked = focus.tracked || {};
+    var tracked = focus.tracked_in_view || {};
     var fy = h.focus_year;
     R.kpis(el('trendsKpis'), [
       { label: 'Tracked sites in view', value: R.fmtNum(h.sites_in_view), note: 'of ' + R.fmtNum(h.sites_total) + ' tracked sites (1 km match)' },
@@ -69,8 +69,11 @@
           : 'No built dataset for this year' },
       { label: 'Crashes in tracked area', value: h.focus_year_available ? R.fmtNum(tracked.crashes) : '—',
         note: h.focus_year_available ? R.fmtNum(tracked.deaths) + ' deaths · ' + R.fmtNum(tracked.injuries) + ' injuries' : 'Focus year has no data' },
-      { label: 'Share of N1 crashes', value: h.focus_year_available ? R.fmtPct(h.area_share_of_n1_focus_pct) : '—',
-        note: 'Within ' + R.fmtNum(h.area_radius_km, 1) + ' km of any tracked site', tone: 'accent' },
+      { label: 'Share of geocoded N1 crashes', value: h.focus_year_available ? R.fmtPct(h.area_share_of_n1_focus_pct) : '—',
+        note: h.focus_year_available
+          ? R.fmtNum(tracked.crashes) + ' of ' + R.fmtNum(focus.n1_spatial_crashes) + ' trusted geocoded crashes within ' + R.fmtNum(h.area_radius_km, 1) + ' km' +
+            (Number(focus.n1_untrusted || 0) > 0 ? ' · ' + R.fmtNum(focus.n1_untrusted) + ' untrusted excluded' : '')
+          : 'Focus year has no data', tone: 'accent' },
       { label: 'Emerging / declining', value: R.fmtNum(fs.emerging) + ' / ' + R.fmtNum(fs.declining),
         note: 'Emerging: in latest top list only · status at ' + R.esc(h.latest_year) },
       { label: 'Hotspot now vs gone from top list', value: R.fmtNum(fs.persistent) + ' / ' + R.fmtNum(fs.disappeared),
@@ -116,9 +119,13 @@
     el('focusTitle').textContent = f.available ? 'Hotspots in ' + fy + ' — exported ranking' : 'No built data for ' + (fy === null || fy === undefined ? 'this year' : fy);
     var aside = '';
     if (f.available) {
-      var tr = f.tracked || {};
-      aside = R.fmtNum(f.count) + ' exported hotspots · ' + R.fmtNum(f.n1_crashes) + ' N1 crashes · tracked area ' +
-        R.fmtNum(tr.crashes) + ' crashes (' + R.fmtPct(h.area_share_of_n1_focus_pct) + ')';
+      var tr = f.tracked_in_view || {};
+      var untrusted = Number(f.n1_untrusted || 0);
+      aside = R.fmtNum(f.count) + ' exported hotspots · ' + R.fmtNum(f.n1_crashes) + ' N1 crashes' +
+        ' (' + R.fmtNum(f.n1_spatial_crashes) + ' trusted geocoded' +
+        (untrusted > 0 ? '; ' + R.fmtNum(untrusted) + ' untrusted excluded' : '') + ')' +
+        ' · tracked area in view ' + R.fmtNum(tr.crashes) + ' crashes (' +
+        R.fmtPct(h.area_share_of_n1_focus_pct) + ' of geocoded)';
     } else {
       aside = 'Choose a year with built data to see its exported hotspot ranking.';
     }
@@ -381,7 +388,7 @@
       return '<article class="year-rank-card" style="--swatch:#e2542c">' +
         '<h3>' + r.year + ' <span>' + R.fmtNum(r.count) + ' hotspot' + (r.count === 1 ? '' : 's') + '</span></h3>' +
         '<ul class="year-rank-list">' + (items || '<li class="muted small">No hotspots exported.</li>') + '</ul>' +
-        '<p class="muted small yr-foot">N1 total: ' + R.fmtNum(r.n1_crashes) + ' crashes · tracked area: ' + (tr.crashes !== undefined ? R.fmtNum(tr.crashes) : '—') + '</p></article>';
+        '<p class="muted small yr-foot">N1 total: ' + R.fmtNum(r.n1_crashes) + ' crashes (' + R.fmtNum(r.n1_spatial_crashes) + ' geocoded) · tracked area (all sites): ' + (tr.crashes !== undefined ? R.fmtNum(tr.crashes) : '—') + '</p></article>';
     }).join('');
   }
 

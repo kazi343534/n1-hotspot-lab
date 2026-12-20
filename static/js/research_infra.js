@@ -53,7 +53,9 @@
       (o.categories || []).map(function (c) { return { value: c.key, label: c.label }; })), f.category || 'all');
     R.setOptions(el('iHotspot'), (o.hotspot || []).map(function (h) { return { value: h.value, label: h.label }; }), f.hotspot || 'all');
     R.setOptions(el('iInfra'), (o.infra_types || []).map(function (t) {
-      return { value: t.key, label: t.label + ' · ' + t.mapped_count + ' mapped' + (t.low_coverage ? ' (low coverage)' : '') };
+      var raw = (t.raw_mapped_count !== undefined && t.raw_mapped_count !== null && t.raw_mapped_count !== t.mapped_count)
+        ? ' · ' + t.raw_mapped_count + ' raw OSM' : '';
+      return { value: t.key, label: t.label + ' · ' + t.mapped_count + ' physical mapped' + raw + (t.low_coverage ? ' (low coverage)' : '') };
     }), f.infra || 'market');
     R.setOptions(el('iThreshold'), (o.thresholds || []).map(function (t) { return { value: String(t.value), label: t.label }; }), String(f.threshold || 500));
     state.defaults = {
@@ -81,9 +83,9 @@
       { label: 'Near ' + R.esc(p.selected ? p.selected.label.toLowerCase() : 'features') + ' ≤ ' + R.fmtNum(h.selected_threshold_m) + ' m',
         value: R.fmtNum(h.near_crashes), note: R.fmtPct(h.near_share_pct) + ' of mapped crashes', tone: 'accent' },
       { label: 'Deaths near (≤ ' + R.fmtNum(h.selected_threshold_m) + ' m)', value: R.fmtNum(h.near_deaths), note: R.fmtNum(h.near_injuries) + ' injuries recorded' },
-      { label: 'Mapped ' + R.esc((find((p.options || {}).infra_types, function (t) { return t.key === h.selected_infra; }) || {}).short || 'features'),
+      { label: 'Physical ' + R.esc((find((p.options || {}).infra_types, function (t) { return t.key === h.selected_infra; }) || {}).short || 'features') + ' mapped (deduped)',
         value: R.fmtNum(h.selected_infra_mapped_count),
-        note: h.selected_infra_low_coverage ? 'Low OSM coverage — read with caution' : 'OSM-mapped count, not a field inventory' },
+        note: h.selected_infra_low_coverage ? 'Low OSM coverage — read with caution' : 'OSM physical features, not a field inventory' },
       { label: 'Median distance to nearest', value: h.selected_infra_mapped_count ? R.fmtKm((p.selected || {}).median_nearest_km, 2) : '—',
         note: 'Straight-line crash-to-feature distance' },
       { label: 'Built-year coverage', value: R.esc(h.selected_year_missing ? 'No data for ' + p.filters.year : (h.coverage_note || '—')),
@@ -131,6 +133,37 @@
   }
 
   /* ------------------------------------------------------------- map */
+  function featureGeometryParts(f) {
+    if (f && f.parts && f.parts.length) return f.parts;
+    if (f && f.coords && f.coords.length) return [{ type: f.geometry_type || 'point', coords: f.coords }];
+    return [{ type: 'point', coords: [[f.lat, f.lon]] }];
+  }
+
+  function addMappedFeature(layer, f, fitPts) {
+    var parts = featureGeometryParts(f);
+    var label = R.esc((f.name || (f.subtype || 'Mapped feature')) +
+      (f.osm_id ? ' · OSM ' + (f.osm_type || 'element') + '/' + f.osm_id : '') +
+      (f.n_members && f.n_members > 1 ? ' · ' + f.n_members + ' merged OSM members' : ''));
+    parts.forEach(function (part) {
+      var type = String((part && (part.type || part.geometry_type)) || f.geometry_type || 'point').toLowerCase();
+      var raw = (part && part.coords) || (part && part.length ? part : null) || f.coords || [[f.lat, f.lon]];
+      var latlngs = raw.map(function (c) { return [Number(c[0]), Number(c[1])]; });
+      latlngs.forEach(function (ll) { fitPts.push(ll); });
+      var shape = null;
+      if (type === 'polygon' && latlngs.length >= 3) {
+        shape = L.polygon(latlngs, { color: '#0f4c42', weight: 1.3, fillColor: '#146b5e', fillOpacity: .3 });
+      } else if (type === 'line' && latlngs.length >= 2) {
+        shape = L.polyline(latlngs, { color: '#146b5e', weight: 2.4, opacity: .92 });
+      } else {
+        shape = L.circleMarker(latlngs[0], {
+          radius: 4, color: '#ffffff', weight: 1.2, fillColor: '#146b5e', fillOpacity: .92
+        });
+      }
+      shape.bindTooltip(label, { direction: 'top', sticky: true });
+      layer.addLayer(shape);
+    });
+  }
+
   function renderMap(p) {
     var main = el('infraMap');
     var reg = R.getMap('infraMap');
@@ -158,22 +191,19 @@
         farLayer.addLayer(far);
       }
     });
+    var fitPts = [];
     features.forEach(function (f) {
-      var fm = L.circleMarker([f.lat, f.lon], {
-        radius: 4, color: '#ffffff', weight: 1.2, fillColor: '#146b5e', fillOpacity: .92
-      });
-      fm.bindTooltip(R.esc((f.name || (selMeta.short + ' · ' + (f.subtype || 'mapped'))) + (f.osm_id ? ' · OSM ' + f.osm_type + '/' + f.osm_id : '')), { direction: 'top' });
-      featLayer.addLayer(fm);
+      addMappedFeature(featLayer, f, fitPts);
     });
     var layers = {};
     layers['Crashes within threshold'] = nearLayer;
     layers['Crashes farther away'] = farLayer;
-    layers['Mapped ' + selMeta.short.toLowerCase() + ' features'] = featLayer;
+    layers['Mapped ' + selMeta.short.toLowerCase() + ' (point / line / polygon)'] = featLayer;
     R.setMapLayers(reg, layers, Object.keys(layers));
 
     var coords = [];
     crashes.forEach(function (cr) { coords.push([cr.lat, cr.lon]); });
-    features.forEach(function (f) { coords.push([f.lat, f.lon]); });
+    fitPts.forEach(function (ll) { coords.push(ll); });
     if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
     else reg.map.setView([23.4, 90.9], 8);
 
@@ -186,20 +216,21 @@
     var s = p.selected || {};
     var mix = s.mix_test || {};
     var nearBlock = row ? row.near[String(thr)] : null;
+    var rawCount = row && row.raw_mapped_count !== undefined && row.raw_mapped_count !== null ? row.raw_mapped_count : null;
     side.innerHTML = '<div class="side-card-head">' +
       '<div class="eyebrow">Selected infrastructure</div>' +
       '<h3>' + R.esc(s.label || selMeta.label) + '</h3>' +
       '<p class="muted small">' + (s.low_coverage ? '<span class="data-pill is-partial">Low OSM coverage</span> ' : '<span class="data-pill is-measured">OSM mapped</span> ') +
       'Threshold: <strong>' + R.fmtNum(thr) + ' m</strong></p></div>' +
       '<dl class="fact-list">' +
-      R.popupRow('Mapped features (OSM)', R.fmtNum(m.infra_mapped_total) + ' <span class="muted">in snapshot</span>') +
+      R.popupRow('Physical mapped features (OSM)', R.fmtNum(m.infra_mapped_total) + ' <span class="muted">in snapshot' + (rawCount !== null ? ' · ' + R.fmtNum(rawCount) + ' raw OSM elements' : '') + '</span>') +
       R.popupRow('Crashes within threshold', R.fmtNum(s.near_crashes) + ' <span class="muted">(' + R.fmtPct(p.headline.near_share_pct) + ' of mapped crashes)</span>') +
       R.popupRow('Deaths · injuries near', R.fmtNum((nearBlock || {}).deaths) + ' · ' + R.fmtNum((nearBlock || {}).injuries)) +
       R.popupRow('Median nearest distance', nn.median === null || nn.median === undefined ? '—' : R.fmtKm(nn.median, 2) +
         (nn.p25 !== null && nn.p25 !== undefined ? ' <span class="muted">(IQR ' + R.fmtKm(nn.p25, 2) + ' – ' + R.fmtKm(nn.p75, 2) + ')</span>' : '')) +
       R.popupRow('Mean nearest distance', nn.mean === null || nn.mean === undefined ? '—' : R.fmtKm(nn.mean, 2)) +
       '</dl>' +
-      '<p class="muted small coverage-note">' + R.esc(row ? row.coverage_note : '') + '</p>' +
+      '<p class="muted small coverage-note">' + R.esc(row ? row.coverage_note : '') + ' Mapped features are drawn with their real OSM point, line or polygon geometry; distances are exact great-circle distances to that geometry.</p>' +
       (mix.valid ? '<div class="mix-test"><span class="eyebrow">Accident-type mix test</span><p>χ² = ' + R.fmtNum(mix.chi2, 2) + ' · df ' + R.fmtNum(mix.dof) +
         ' · p = ' + fmtP(mix.p) + '</p><p class="muted small">Compares categories within ' + R.fmtNum(thr) + ' m with those farther away. ' + R.esc(mix.note || '') + '</p></div>' : '') +
       '<p class="muted small">' + R.esc(s.mix_test_note || '') + '</p>';
@@ -455,7 +486,10 @@
       return '<tr class="clickable-row infra-row' + (r.key === p.headline.selected_infra ? ' is-selected-row' : '') + '" data-infra="' + R.esc(r.key) + '" tabindex="0">' +
         '<td><strong>' + R.esc(r.label) + '</strong>' + (r.low_coverage ? ' <span class="data-pill is-partial">Low coverage</span>' : '') +
         '<div class="cell-sub">' + R.esc(r.coverage_note || '') + '</div></td>' +
-        '<td class="num" data-sort-value="' + r.mapped_count + '">' + R.fmtNum(r.mapped_count) + '</td>' +
+        '<td class="num" data-sort-value="' + r.mapped_count + '">' + R.fmtNum(r.mapped_count) +
+        (r.raw_mapped_count !== undefined && r.raw_mapped_count !== null && r.raw_mapped_count !== r.mapped_count
+          ? '<div class="cell-sub">' + R.fmtNum(r.raw_mapped_count) + ' raw → ' + R.fmtNum(r.mapped_count) + ' physical</div>'
+          : '<div class="cell-sub">physical features</div>') + '</td>' +
         '<td class="num" data-sort-value="' + (nn.median === null || nn.median === undefined ? -1 : nn.median) + '">' + (nn.median === null || nn.median === undefined ? '—' : R.fmtKm(nn.median, 2)) + '</td>' +
         '<td class="num small muted">' + (nn.p25 === null || nn.p25 === undefined ? '—' : R.fmtKm(nn.p25, 1) + ' – ' + R.fmtKm(nn.p75, 1)) + '</td>' +
         tds + '</tr>';
@@ -546,8 +580,15 @@
     var items = (p.limitations || p.notes || []).slice();
     if (p.available) {
       var snap = (p.headline || {}).infra_snapshot || {};
-      items.push('OSM snapshot source: ' + (snap.source || 'OpenStreetMap') + ' · ' + (snap.license || 'ODbL') + ' · fetched ' + R.fmtDate(snap.fetched_at) +
-        ' · ' + R.fmtNum(snap.feature_count) + ' features within ' + R.fmtNum(snap.near_road_km, 1) + ' km of the N1 corridor.');
+      var dd = snap.dedupe || {};
+      var ts = (snap.osm_base_timestamps || [])[0] || ((snap.pbf || {}).header_timestamp) || null;
+      items.push('OSM snapshot: ' + (snap.source || 'OpenStreetMap') + ' · ' + (snap.license || 'ODbL') +
+        (ts ? ' · OSM data timestamp ' + ts : '') + ' · fetched ' + R.fmtDate(snap.fetched_at) + ' · ' +
+        R.fmtNum(snap.feature_count) + ' physical features within ' + R.fmtNum(snap.near_road_km, 1) + ' km of the N1 corridor' +
+        (snap.raw_feature_count !== undefined && snap.raw_feature_count !== null
+          ? ' (assembled from ' + R.fmtNum(snap.raw_feature_count) + ' raw OSM elements; ' + R.fmtNum(dd.removed_total) + ' duplicate/yard elements merged or excluded)'
+          : '') + '.');
+      items.push('Representative geometry: one physical feature per deduplicated OSM item (real point, line or polygon geometry; multi-part clusters keep all member ways). Exact great-circle distances to that geometry define the 100 m / 250 m / 500 m / 1 km thresholds. Deduplication fixes double counting inside OSM data; it cannot verify field ground truth or fill gaps where OSM has no mapped feature.');
     }
     wrap.innerHTML = '<div class="eyebrow">Limitations</div><h3>What these numbers can and cannot say</h3><ul class="research-note-list">' +
       items.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>';

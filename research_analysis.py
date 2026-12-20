@@ -642,50 +642,290 @@ def _within_chord(km: float) -> float:
     return float(2.0 * math.sin(min(math.pi, max(0.0, float(km) / EARTH_RADIUS_KM)) / 2.0))
 
 
-class _PointIndex:
-    """Nearest-neighbour / radius queries on a list of lat/lon features."""
+def _angle_km(ua: np.ndarray, ub: np.ndarray) -> np.ndarray:
+    """Great-circle distance (km) between unit vectors (stable for short arcs)."""
+    return chord_to_km(np.linalg.norm(ua - ub, axis=-1))
+
+
+class _GeometryIndex:
+    """Exact radius / nearest queries against point, line and polygon geometry.
+
+    Every feature carries a geometry type (``point``, ``line`` or ``polygon``)
+    and a coordinate sequence (``coords``, ``[lat, lon]`` pairs).  Distances
+    from a query point to a mapped way are the shortest great-circle distance
+    to any segment of the way (and zero when a query lies inside a mapped
+    polygon), not the distance to a centroid or arbitrary vertex.
+
+    Candidate features are pre-filtered with a conservative bounding-box lower
+    bound and (for nearest queries) an upper bound from a k-d tree of feature
+    vertices; candidate distances are then computed exactly on the sphere.
+    """
 
     def __init__(self, features: list[dict]):
         self.features = features
-        self.lats = np.array([f["lat"] for f in features], dtype=float) if features else np.zeros(0)
-        self.lons = np.array([f["lon"] for f in features], dtype=float) if features else np.zeros(0)
-        self.units = unit_vectors(self.lats, self.lons).reshape(-1, 3) if features else np.zeros((0, 3))
-        self.tree = _cKDTree(self.units) if (_cKDTree is not None and features) else None
+        n_feat = len(features)
+        self._n = n_feat
+        lat_min = np.full(n_feat, np.inf)
+        lat_max = np.full(n_feat, -np.inf)
+        lon_min = np.full(n_feat, np.inf)
+        lon_max = np.full(n_feat, -np.inf)
+        poly_rings: list[list[np.ndarray]] = [[] for _ in range(n_feat)]
+        # A feature is either single-part (``coords`` + ``geometry_type``) or
+        # multi-part (``parts``: a list of {type, coords} geometries, e.g. the
+        # member ways of one deduplicated physical bridge or junction).
+        all_seg_a: list[np.ndarray] = []
+        all_seg_b: list[np.ndarray] = []
+        all_seg_fid: list[np.ndarray] = []
+        all_vert_u: list[np.ndarray] = []
+        all_vert_fid: list[np.ndarray] = []
+        for i, f in enumerate(features):
+            parts: list[tuple[str, object]] = []
+            raw_parts = f.get("parts")
+            if isinstance(raw_parts, list) and raw_parts:
+                for p in raw_parts:
+                    if not isinstance(p, dict):
+                        continue
+                    pc = p.get("coords")
+                    if not pc:
+                        continue
+                    pg = str(p.get("type") or p.get("geometry_type") or "line").lower()
+                    parts.append((pg, pc))
+            if not parts:
+                coords = f.get("coords")
+                if not coords:
+                    coords = [[f["lat"], f["lon"]]]
+                parts = [(str(f.get("geometry_type") or "point").lower(), coords)]
+            feat_a: list[np.ndarray] = []
+            feat_b: list[np.ndarray] = []
+            feat_u: list[np.ndarray] = []
+            for gtype, coords in parts:
+                try:
+                    arr = np.asarray(coords, dtype=float).reshape(-1, 2)
+                except (TypeError, ValueError):
+                    continue
+                if len(arr):
+                    arr = arr[np.isfinite(arr).all(axis=1)]
+                if not len(arr):
+                    continue
+                lat_min[i] = min(lat_min[i], float(arr[:, 0].min()))
+                lat_max[i] = max(lat_max[i], float(arr[:, 0].max()))
+                lon_min[i] = min(lon_min[i], float(arr[:, 1].min()))
+                lon_max[i] = max(lon_max[i], float(arr[:, 1].max()))
+                u = unit_vectors(arr[:, 0], arr[:, 1]).reshape(-1, 3)
+                feat_u.append(u)
+                if len(arr) == 1:
+                    # A single point: degenerate segment.
+                    sa, sb = np.array([arr[0]]), np.array([arr[0]])
+                else:
+                    closed = bool(np.allclose(arr[0], arr[-1], atol=1e-12))
+                    polygon = gtype == "polygon" and len(arr) >= 4
+                    if polygon:
+                        if not closed:
+                            arr = np.vstack([arr, arr[0]])
+                            u = unit_vectors(arr[:, 0], arr[:, 1]).reshape(-1, 3)
+                            feat_u[-1] = u
+                        poly_rings[i].append(arr)
+                        closed = True
+                    sa, sb = arr[:-1], arr[1:]
+                    if len(sa) == 0:
+                        sa, sb = np.array([arr[0]]), np.array([arr[0]])
+                feat_a.append(unit_vectors(sa[:, 0], sa[:, 1]).reshape(-1, 3))
+                feat_b.append(unit_vectors(sb[:, 0], sb[:, 1]).reshape(-1, 3))
+            if not feat_a:
+                # Fallback for a feature without usable geometry: its point.
+                lat = float(f.get("lat", 0.0))
+                lon = float(f.get("lon", 0.0))
+                lat_min[i] = lat_max[i] = lat
+                lon_min[i] = lon_max[i] = lon
+                u1 = np.array([lat, lon])
+                feat_a.append(unit_vectors(u1[:1], u1[1:]).reshape(-1, 3))
+                feat_b.append(feat_a[-1])
+                feat_u.append(feat_a[-1])
+            sa_cat = np.vstack(feat_a)
+            sb_cat = np.vstack(feat_b)
+            feat_seg_count = len(sa_cat)
+            all_seg_a.append(sa_cat)
+            all_seg_b.append(sb_cat)
+            all_seg_fid.append(np.full(feat_seg_count, i, dtype=np.int64))
+            for u in feat_u:
+                all_vert_u.append(u)
+                all_vert_fid.append(np.full(len(u), i, dtype=np.int64))
+        self._lat_min, self._lat_max = lat_min, lat_max
+        self._lon_min, self._lon_max = lon_min, lon_max
+        self._is_poly = np.array([bool(rings) for rings in poly_rings], dtype=bool)
+        self._poly_rings = poly_rings
+        if n_feat:
+            self._seg_a = np.vstack(all_seg_a)
+            self._seg_b = np.vstack(all_seg_b)
+            self._seg_fid = np.concatenate(all_seg_fid)
+            cross_ab = np.cross(self._seg_a, self._seg_b)
+            cross_norm = np.linalg.norm(cross_ab, axis=1)
+            dot_ab = np.einsum("ij,ij->i", self._seg_a, self._seg_b)
+            self._seg_same = cross_norm < 1e-15
+            self._seg_n = np.zeros_like(cross_ab)
+            ok = ~self._seg_same
+            self._seg_n[ok] = cross_ab[ok] / cross_norm[ok, None]
+            self._seg_alpha = np.zeros(len(cross_norm))
+            self._seg_alpha[ok] = np.arctan2(cross_norm[ok], dot_ab[ok])
+            all_units = np.vstack(all_vert_u)
+            all_fid = np.concatenate(all_vert_fid)
+            self._vert_tree = _cKDTree(all_units) if _cKDTree is not None else None
+            self._vert_units = all_units
+            self._vert_fid = all_fid
+        else:
+            self._seg_a = np.zeros((0, 3))
+            self._seg_b = np.zeros((0, 3))
+            self._seg_fid = np.zeros(0, dtype=np.int64)
+            self._seg_same = np.zeros(0, dtype=bool)
+            self._seg_n = np.zeros((0, 3))
+            self._seg_alpha = np.zeros(0)
+            self._vert_tree = None
+            self._vert_units = np.zeros((0, 3))
+            self._vert_fid = np.zeros(0, dtype=np.int64)
 
     def __len__(self):
-        return len(self.features)
+        return self._n
 
-    def distances_km(self, q_units: np.ndarray) -> np.ndarray:
-        """Full distance matrix from queries (N,3) to every indexed point."""
-        q = np.asarray(q_units, dtype=float).reshape(-1, 3)
-        if len(self.features) == 0:
-            return np.zeros((len(q), 0), dtype=float)
-        dot = np.clip(q @ self.units.T, -1.0, 1.0)
-        return chord_to_km(np.sqrt(np.maximum(0.0, 2.0 - 2.0 * dot)))
+    def _bbox_lb_km(self, q_lat: float, q_lon: float) -> np.ndarray:
+        """Conservative lower bound (km) from a query to each feature bbox."""
+        if not self._n:
+            return np.zeros(0)
+        dlat = np.maximum(0.0, np.maximum(self._lat_min - q_lat, q_lat - self._lat_max))
+        dlon = np.maximum(0.0, np.maximum(self._lon_min - q_lon, q_lon - self._lon_max))
+        if not (dlat.any() or dlon.any()):
+            return np.zeros(self._n)
+        max_abs_lat = np.minimum(
+            89.0,
+            np.maximum(np.abs(q_lat), np.maximum(np.abs(self._lat_min), np.abs(self._lat_max))) + 0.01,
+        )
+        km_per_lon = 111.32 * np.cos(np.radians(max_abs_lat))
+        # 0.99 keeps this safely below the true spherical distance in this region.
+        return 0.99 * np.hypot(dlat * 110.57, dlon * km_per_lon)
+
+    def _inside_polygon(self, fi: int, q_lat: float, q_lon: float) -> bool:
+        """Even-odd ray casting in a local tangent-plane projection."""
+        rings = self._poly_rings[fi]
+        if not rings:
+            return False
+        coslat = math.cos(math.radians(q_lat))
+        for ring in rings:
+            x = (ring[:, 1] - q_lon) * coslat
+            y = ring[:, 0] - q_lat
+            inside = False
+            xj, yj = x[-1], y[-1]
+            for xi, yi in zip(x, y):
+                if (yi > 0.0) != (yj > 0.0):
+                    x_cross = xi + (xj - xi) * (0.0 - yi) / (yj - yi)
+                    if x_cross > 0.0:
+                        inside = not inside
+                xj, yj = xi, yi
+            if inside:
+                return True
+        return False
+
+    def _seg_distances_km(self, q: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """Exact distance (km) from query unit vector to the selected segments."""
+        a = self._seg_a[mask]
+        b = self._seg_b[mask]
+        same = self._seg_same[mask]
+        da = _angle_km(q[None, :], a)
+        db = _angle_km(q[None, :], b)
+        dist = np.minimum(da, db)
+        if (~same).any():
+            idx = ~same
+            n = self._seg_n[mask][idx]
+            alpha = self._seg_alpha[mask][idx]
+            ai, bi = a[idx], b[idx]
+            qn = n @ q
+            q_proj = q[None, :] - qn[:, None] * n
+            proj_norm = np.linalg.norm(q_proj, axis=1)
+            safe = proj_norm > 1e-12
+            if safe.any():
+                p = q_proj[safe] / proj_norm[safe, None]
+                ns = n[safe]
+                beta = np.arctan2(
+                    np.einsum("ij,ij->i", np.cross(ai[safe], p), ns),
+                    np.einsum("ij,ij->i", ai[safe], p),
+                )
+                inside = (beta >= 0.0) & (beta <= alpha[safe])
+                if inside.any():
+                    d_plane = np.arcsin(np.clip(np.abs(qn[safe][inside]), 0.0, 1.0)) * EARTH_RADIUS_KM
+                    pos = np.flatnonzero(idx)[safe][inside]
+                    dist[pos] = np.minimum(dist[pos], d_plane)
+        return dist
 
     def nearest(self, q_units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (distance_km, feature_index) for each query point."""
         q = np.asarray(q_units, dtype=float).reshape(-1, 3)
         n = len(q)
-        if len(self.features) == 0:
+        if not self._n or not n:
             return np.full(n, np.inf), np.full(n, -1, dtype=int)
-        if self.tree is not None:
-            chord, idx = self.tree.query(q)
-            return chord_to_km(chord).reshape(-1), np.atleast_1d(idx).astype(int).reshape(-1)
-        d = self.distances_km(q)
-        idx = np.argmin(d, axis=1)
-        return d[np.arange(n), idx], idx
+        out_d = np.full(n, np.inf)
+        out_i = np.full(n, -1, dtype=int)
+        for qi in range(n):
+            qv = q[qi]
+            q_lat = math.degrees(math.asin(max(-1.0, min(1.0, float(qv[2])))))
+            q_lon = math.degrees(math.atan2(float(qv[1]), float(qv[0])))
+            lb = self._bbox_lb_km(q_lat, q_lon)
+            if self._vert_tree is not None:
+                chord, vi = self._vert_tree.query(qv, k=1)
+                ub = float(chord_to_km(chord))
+            else:
+                ub = float(np.min(_angle_km(qv[None, :], self._vert_units)))
+            cand = lb <= ub + 1e-9
+            fids = np.flatnonzero(cand)
+            if not len(fids):
+                continue
+            seg_mask = cand[self._seg_fid]
+            best_d = ub
+            best_f = int(self._vert_fid[int(vi)]) if self._vert_tree is not None else -1
+            if self._vert_tree is None:
+                vd = _angle_km(qv[None, :], self._vert_units)
+                j = int(np.argmin(vd))
+                best_d, best_f = float(vd[j]), int(self._vert_fid[j])
+            if seg_mask.any():
+                sd = self._seg_distances_km(qv, seg_mask)
+                sf = self._seg_fid[seg_mask]
+                j = int(np.argmin(sd))
+                if float(sd[j]) < best_d - 1e-12 or (abs(float(sd[j]) - best_d) <= 1e-12 and int(sf[j]) < best_f):
+                    best_d, best_f = float(sd[j]), int(sf[j])
+            # A query inside a polygon has distance zero.
+            for fi in fids[self._is_poly[fids]]:
+                if self._is_poly[fi] and self._inside_polygon(int(fi), q_lat, q_lon):
+                    best_d, best_f = 0.0, int(fi)
+                    break
+            out_d[qi], out_i[qi] = best_d, best_f
+        return out_d, out_i
 
     def count_within(self, q_units: np.ndarray, km: float) -> np.ndarray:
+        """Number of features whose geometry lies within ``km`` of each query."""
         q = np.asarray(q_units, dtype=float).reshape(-1, 3)
-        if len(self.features) == 0:
-            return np.zeros(len(q), dtype=int)
-        r = _within_chord(km)
-        if self.tree is not None:
-            res = self.tree.query_ball_point(q, r)
-            return np.array([len(x) for x in res], dtype=int)
-        d = self.distances_km(q)
-        return (d <= km).sum(axis=1).astype(int)
+        n = len(q)
+        out = np.zeros(n, dtype=int)
+        if not self._n or not n:
+            return out
+        radius = float(km)
+        for qi in range(n):
+            qv = q[qi]
+            q_lat = math.degrees(math.asin(max(-1.0, min(1.0, float(qv[2])))))
+            q_lon = math.degrees(math.atan2(float(qv[1]), float(qv[0])))
+            lb = self._bbox_lb_km(q_lat, q_lon)
+            cand = lb <= radius + 1e-9
+            if not cand.any():
+                continue
+            hit = np.zeros(self._n, dtype=bool)
+            seg_mask = cand[self._seg_fid]
+            if seg_mask.any():
+                sd = self._seg_distances_km(qv, seg_mask)
+                hit[self._seg_fid[seg_mask][sd <= radius + 1e-12]] = True
+            for fi in np.flatnonzero(cand & self._is_poly):
+                if not hit[fi] and self._inside_polygon(int(fi), q_lat, q_lon):
+                    hit[fi] = True
+            out[qi] = int(hit.sum())
+        return out
+
+
+_PointIndex = _GeometryIndex  # backwards-compatible alias
 
 
 # --------------------------------------------------------------------------- road geometry
@@ -830,38 +1070,97 @@ def load_infrastructure(data_dir=None) -> dict | None:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             feats = []
+            def _parse_coords(raw_coords):
+                out: list[list[float]] = []
+                if isinstance(raw_coords, list):
+                    for c in raw_coords:
+                        try:
+                            clat, clon = float(c[0]), float(c[1])
+                        except (TypeError, ValueError, IndexError):
+                            continue
+                        if math.isfinite(clat) and math.isfinite(clon):
+                            out.append([clat, clon])
+                return out
+
             for f in raw.get("features") or []:
                 try:
                     lat, lon = float(f["lat"]), float(f["lon"])
                 except (KeyError, TypeError, ValueError):
-                    continue
+                    lat = lon = float("nan")
+                coords = _parse_coords(f.get("coords"))
+                if not coords:
+                    if not (math.isfinite(lat) and math.isfinite(lon)):
+                        continue
+                    coords = [[lat, lon]]
                 if not (math.isfinite(lat) and math.isfinite(lon)):
-                    continue
+                    lat, lon = coords[0]
+                gtype = str(f.get("geometry_type") or ("point" if len(coords) == 1 else "line")).lower()
+                if gtype not in ("point", "line", "polygon"):
+                    gtype = "point" if len(coords) == 1 else "line"
+                if gtype == "point":
+                    coords = [[coords[0][0], coords[0][1]]]
+                parts: list[dict] = []
+                raw_parts = f.get("parts")
+                if isinstance(raw_parts, list):
+                    for p in raw_parts:
+                        if not isinstance(p, dict):
+                            continue
+                        pc = _parse_coords(p.get("coords"))
+                        if not pc:
+                            continue
+                        pg = str(p.get("type") or p.get("geometry_type") or "line").lower()
+                        if pg not in ("point", "line", "polygon"):
+                            pg = "point" if len(pc) == 1 else "line"
+                        if pg == "point":
+                            pc = [pc[0]]
+                        parts.append({"type": pg, "coords": pc})
+                if not parts:
+                    parts = [{"type": gtype, "coords": coords}]
+                if len(parts) == 1:
+                    # Primary geometry and sole part coincide: store once.
+                    gtype, coords = parts[0]["type"], parts[0]["coords"]
+                    part_list = None
+                else:
+                    part_list = parts
                 feats.append({
                     "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
                     "type": f.get("type"), "subtype": f.get("subtype"),
                     "lat": lat, "lon": lon, "name": f.get("name") or "",
+                    "geometry_type": gtype, "coords": coords,
+                    "parts": part_list,
+                    "n_members": int(f.get("n_members") or 1),
                 })
             by_type: dict[str, list[dict]] = defaultdict(list)
             for f in feats:
                 by_type[f["type"]].append(f)
-            indexes = {t: _PointIndex(by_type.get(t, [])) for t in
+            indexes = {t: _GeometryIndex(by_type.get(t, [])) for t in
                        list(INFRA_KEYS) + ["_residential", "_place_town"]}
+            geom_summary: dict[str, dict[str, int]] = {}
+            for f in feats:
+                block = geom_summary.setdefault(f["type"], {"point": 0, "line": 0, "polygon": 0, "multipart": 0})
+                block[f["geometry_type"]] = block.get(f["geometry_type"], 0) + 1
+                if f.get("parts"):
+                    block["multipart"] = block.get("multipart", 0) + 1
             payload = {
                 "status": "ok",
                 "path": str(path),
+                "schema": raw.get("schema"),
                 "fetched_at": raw.get("fetched_at"),
                 "osm_base_timestamps": raw.get("osm_base_timestamps") or [],
+                "pbf": raw.get("pbf") or {},
                 "source": raw.get("source"),
                 "license": raw.get("license"),
                 "attribution": raw.get("attribution"),
                 "corridor": raw.get("corridor"),
                 "near_road_km": raw.get("near_road_km"),
                 "counts_by_type": raw.get("counts_by_type") or {},
+                "raw_counts_by_type": raw.get("raw_counts_by_type") or {},
+                "dedupe": raw.get("dedupe") or {},
                 "feature_types": raw.get("feature_types") or {},
                 "n1_ways_seen": raw.get("n1_ways_seen"),
                 "n1_lanes_tag_counts": raw.get("n1_lanes_tag_counts") or {},
                 "feature_count": len(feats),
+                "geometry_summary": geom_summary,
                 "features_by_type": {k: list(v) for k, v in by_type.items()},
                 "indexes": indexes,
             }
@@ -1752,7 +2051,8 @@ def _rankings_by_year(bundle: dict) -> list[dict]:
         cat = catalog.get(y, {})
         if y not in available:
             out.append({"year": y, "available": False, "hotspots": [], "count": 0,
-                        "n1_crashes": None, "n1_deaths": None, "n1_injuries": None,
+                        "n1_crashes": None, "n1_spatial_crashes": None, "n1_untrusted": None,
+                        "n1_deaths": None, "n1_injuries": None,
                         "tracked": None})
             continue
         rows = [h for h in hotspots if h.get("year") == y]
@@ -1774,8 +2074,14 @@ def _rankings_by_year(bundle: dict) -> list[dict]:
         tracked = (bundle.get("tracked_area") or {}).get("tracked", {}).get(str(y))
         out.append({
             "year": y, "available": True, "hotspots": ranked, "count": len(ranked),
-            "n1_crashes": cat.get("crashes"), "n1_deaths": cat.get("deaths"),
-            "n1_injuries": cat.get("injuries"), "tracked": tracked,
+            "n1_crashes": cat.get("crashes"),
+            # Trusted (spatially usable) crashes in the built year; this is the
+            # denominator for the tracked-area share because untrusted rows
+            # have no usable coordinates and cannot be placed in or out.
+            "n1_spatial_crashes": (tracked or {}).get("n1_crashes"),
+            "n1_untrusted": (int(cat.get("crashes") or 0) - int((tracked or {}).get("n1_crashes") or 0)),
+            "n1_deaths": cat.get("deaths"), "n1_injuries": cat.get("injuries"),
+            "tracked": tracked,
         })
     return out
 
@@ -1880,6 +2186,18 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
                    "trusted": c["trusted"] if c["available"] else None,
                    "untrusted": c["untrusted"] if c["available"] else None} for c in catalog]
 
+    focus_view_tracked = None
+    if focus_available:
+        fv_row = next((r for r in tracked_by_year if r["year"] == focus_year and r.get("available")), None)
+        if fv_row is not None:
+            focus_view_tracked = {
+                "year": focus_year, "crashes": fv_row["crashes"],
+                "deaths": fv_row["deaths"], "injuries": fv_row["injuries"],
+            }
+    focus_geo_n1 = (focus_ranking or {}).get("n1_spatial_crashes") if focus_available else None
+    area_share_focus_view = (_pct(focus_view_tracked["crashes"], focus_geo_n1)
+                             if (focus_view_tracked is not None and focus_geo_n1) else 0.0)
+
     districts = sorted({s["district"] for s in sites_all if s.get("district")})
     district_options = [{"value": d, "label": d,
                          "count": sum(1 for s in sites_all if s.get("district") == d)} for d in districts]
@@ -1888,6 +2206,8 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
         "Status is judged at the latest available year " + (f"({latest_year})" if latest_year else "") +
         ": persistent/declining compare the latest hotspot count with the site's peak; emerging was absent in the previous available year.",
         "Area crash counts use all trusted crashes (not only hotspot-ranked ones) within 1 km of the site centroid for each year, so a drop out of the top list can be read against actual crashes.",
+        "The tracked-area share uses trusted geocoded crashes for both numerator and denominator. Untrusted reports have no usable coordinates and are excluded from both; their count is shown per ranking year.",
+        "Focus-year tracked-area counts and share reflect the current site filters (district, section, status, only). The exported yearly ranking always lists every site's rank for that year.",
         "Leaving the top-N hotspot list is not proof of safety — rankings depend on how many hotspots the build exported and on that year's crash total.",
     ]
     if _selected_year_missing(bundle, focus_year) and focus_year is not None:
@@ -1923,12 +2243,20 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
             "latest_year": latest_year,
             "area_radius_km": SITE_AREA_RADIUS_KM,
             "match_km": SITE_MATCH_KM,
-            "area_share_of_n1_focus_pct": (
-                _pct((focus_ranking or {}).get("tracked", {}).get("crashes", 0) if focus_ranking else 0,
-                     (focus_ranking or {}).get("n1_crashes", 0) if focus_ranking else 0)
-                if focus_available else 0.0),
+            # Share of trusted geocoded N1 crashes in the focus year within 1 km
+            # of any tracked site IN VIEW (current filters).  Same population in
+            # numerator and denominator; untrusted rows without usable
+            # coordinates are excluded.
+            "area_share_of_n1_focus_pct": area_share_focus_view,
+            "area_share_basis": "Within the current site filter, share of trusted geocoded N1 crashes in the focus year within 1 km of any filtered tracked site; untrusted rows (no usable location) are excluded from both numerator and denominator.",
+            "tracked_in_view_focus": focus_view_tracked,
+            "focus_year_geocoded_crashes": focus_geo_n1,
         },
-        "focus_year": focus_ranking or {"year": focus_year, "available": False, "hotspots": []},
+        "focus_year": dict(
+            focus_ranking or {"year": focus_year, "available": False, "hotspots": [], "count": 0},
+            tracked_in_view=focus_view_tracked,
+            area_share_of_n1_pct=area_share_focus_view,
+        ),
         "yearly_rankings": rankings,
         "status_definitions": STATUS_DEFS,
         "sites": site_payloads,
@@ -1985,6 +2313,23 @@ def _mann_whitney(a, b) -> dict:
         return {"valid": False, "reason": str(exc)}
 
 
+def _bh_fdr(pvals) -> list[float | None]:
+    """Benjamini-Hochberg adjusted q-values aligned with the input list."""
+    valid = [i for i, v in enumerate(pvals) if v is not None and math.isfinite(float(v))]
+    m = len(valid)
+    q: list[float | None] = [None] * len(pvals)
+    if not m:
+        return q
+    order = sorted(valid, key=lambda i: (float(pvals[i]), i))
+    running = 1.0
+    for rank in range(m, 0, -1):
+        i = order[rank - 1]
+        val = min(running, float(pvals[i]) * m / rank)
+        running = val
+        q[i] = round(min(1.0, max(0.0, val)), 6)
+    return q
+
+
 def _wilcoxon(diffs) -> dict:
     if _scipy_stats is None:
         return {"valid": False, "reason": "scipy is not installed"}
@@ -1996,7 +2341,7 @@ def _wilcoxon(diffs) -> dict:
     try:
         res = _scipy_stats.wilcoxon(nz, alternative="two-sided", zero_method="wilcox")
         return {"valid": True, "test": "Wilcoxon signed-rank (two-sided, paired)", "statistic": round(float(res.statistic), 2),
-                "p": round(float(res.pvalue), 5), "n_pairs": int(len(nz))}
+                "p": round(float(res.pvalue), 6), "n_pairs": int(len(nz))}
     except Exception as exc:
         return {"valid": False, "reason": str(exc)}
 
@@ -2033,6 +2378,8 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
     catalog = year_catalog(bundle)
     mapped_counts = {t: int(len((infra_data.get("indexes") or {}).get(t, [])))
                      for t in INFRA_KEYS} if infra_data.get("status") == "ok" else {}
+    raw_mapped_counts = {t: int((infra_data.get("raw_counts_by_type") or {}).get(t, 0))
+                         for t in INFRA_KEYS} if infra_data.get("raw_counts_by_type") else {}
     options = {
         "years": catalog,
         "districts": _district_options(events),
@@ -2046,6 +2393,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
             "key": t["key"], "label": t["label"], "short": t["short"],
             "low_coverage": t["key"] in LOW_COVERAGE_TYPES,
             "coverage_note": t["coverage"], "mapped_count": mapped_counts.get(t["key"], 0),
+            "raw_mapped_count": raw_mapped_counts.get(t["key"], mapped_counts.get(t["key"], 0)),
         } for t in INFRA_TYPES],
         "thresholds": [{"value": t, "label": f"{t} m"} for t in THRESHOLDS_M],
     }
@@ -2109,6 +2457,8 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
             "key": key, "label": t["label"], "short": t["short"],
             "coverage_note": t["coverage"], "low_coverage": key in LOW_COVERAGE_TYPES,
             "mapped_count": int(len(idx)),
+            "raw_mapped_count": raw_mapped_counts.get(key, int(len(idx))),
+            "dedupe_removed": max(0, raw_mapped_counts.get(key, int(len(idx))) - int(len(idx))),
             "nearest_km": {
                 "mean": round(float(finite.mean()), 3) if len(finite) else None,
                 "median": round(float(np.median(finite)), 3) if len(finite) else None,
@@ -2234,18 +2584,32 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
             "near": bool(near_mask[i]),
             "place": row["village_area"] or row["police_station"] or "",
         })
-    selected_features = [{
-        "lat": round(f["lat"], 6), "lon": round(f["lon"], 6),
-        "name": f.get("name") or "", "osm_type": f.get("osm_type"),
-        "osm_id": f.get("osm_id"), "subtype": f.get("subtype"),
-    } for f in (infra_data.get("features_by_type") or {}).get(infra_sel, [])]
+    selected_features = []
+    for f in (infra_data.get("features_by_type") or {}).get(infra_sel, []):
+        gtype = str(f.get("geometry_type") or "point").lower()
+        if gtype not in ("point", "line", "polygon"):
+            gtype = "point"
+        coords = f.get("coords") or [[f["lat"], f["lon"]]]
+        parts = f.get("parts")
+        feat = {
+            "lat": f["lat"], "lon": f["lon"], "name": f.get("name") or "",
+            "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
+            "subtype": f.get("subtype"), "geometry_type": gtype, "coords": coords,
+            "n_members": int(f.get("n_members") or 1),
+        }
+        if isinstance(parts, list) and parts:
+            feat["parts"] = parts
+        selected_features.append(feat)
 
     low_cov = [f"{INFRA_BY_KEY[k]['short']} ({mapped_counts.get(k, 0)} mapped)" for k in
                ("uturn", "commercial_area", "intersection", "market")]
     limitations = [
         "Spatial association only: distances are straight-line from crash coordinates to mapped features; nothing here shows that a feature caused a crash.",
         "No traffic-volume or exposure denominator is available, so 'near' crash shares cannot be converted into crash risk per vehicle or per trip.",
-        f"OSM mapping completeness varies by type and place. The {mapped_counts.get(infra_sel, 0)} mapped {sel_meta['short'].lower()} features in the snapshot are what OSM maps, not a verified field inventory.",
+        f"OSM mapping completeness varies by type and place. The {mapped_counts.get(infra_sel, 0)} physical {sel_meta['short'].lower()} features"
+        + (f" (deduplicated from {int((infra_data.get('raw_counts_by_type') or {}).get(infra_sel, 0))} raw OSM elements)" if infra_data.get("raw_counts_by_type") else "")
+        + " in the snapshot are what OSM maps, not a verified field inventory.",
+        "Features are deduplicated physical items with representative point/line/polygon geometry; distances are exact great-circle point-to-geometry distances (not centroid distances) and don't prove a feature caused or prevented a crash.",
         "Low-coverage types to read with caution: " + ", ".join(low_cov) + ".",
         "Distances are straight-line, not travel distance along the highway.",
         f"Spatial statistics use trusted geocodes only; {excluded_untrusted + excluded_invalid} crash(es) in this view were excluded "
@@ -2275,10 +2639,18 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
             "selected_year_missing": year_missing,
             "infra_snapshot": {
                 "status": infra_data.get("status"), "source": infra_data.get("source"),
+                "schema": infra_data.get("schema"),
                 "fetched_at": infra_data.get("fetched_at"),
                 "osm_base_timestamps": infra_data.get("osm_base_timestamps"),
+                "pbf": infra_data.get("pbf"),
                 "feature_count": infra_data.get("feature_count"),
+                "raw_feature_count": (
+                    sum(int(v) for v in (infra_data.get("raw_counts_by_type") or {}).values())
+                    if infra_data.get("raw_counts_by_type") else None),
                 "counts_by_type": infra_data.get("counts_by_type"),
+                "raw_counts_by_type": infra_data.get("raw_counts_by_type"),
+                "geometry_summary": infra_data.get("geometry_summary"),
+                "dedupe": infra_data.get("dedupe"),
                 "license": infra_data.get("license"), "attribution": infra_data.get("attribution"),
                 "near_road_km": infra_data.get("near_road_km"),
                 "n1_ways_seen": infra_data.get("n1_ways_seen"),
@@ -2428,8 +2800,8 @@ ROAD_COMPARISON_SPECS = [
      "source": "OSM N1 centreline (road_cache_N1.json), 2 km buffer",
      "help": "Count of N1 centreline vertices inside the buffer with a bearing change of at least 30°."},
     {"key": "n1_length_km", "label": "N1 mapped length", "unit": "km in 2 km buffer",
-     "source": "OSM N1 centreline (road_cache_N1.json), 2 km buffer",
-     "help": "Length of mapped N1 centreline inside the buffer (context for the curvature measure)."},
+     "source": "OSM N1 centreline (road_cache_N1.json), 2 km buffer", "context_only": True,
+     "help": "Length of mapped N1 centreline inside the 2 km buffer around the site coordinate (context for curvature, which is normalised per km). Context only, not tested: controls lie on the resampled centreline while hotspot coordinates are crash centroids, so this length is a construction artifact."},
     {"key": "n1_nearest_m", "label": "Distance to N1 centreline", "unit": "metres",
      "source": "OSM N1 centreline (road_cache_N1.json)", "context_only": True,
      "help": "Straight-line distance from the site coordinate to the nearest cached N1 vertex (grid spacing ~10–100 m). Context only: hotspot site coordinates are crash centroids while control coordinates lie on the resampled N1 centreline, so the difference is a construction artifact and is not tested as a road-geometry contrast."},
@@ -2499,15 +2871,21 @@ def _crash_level_compare(events: pd.DataFrame, district_sel: str, section_sel: s
         "severity": _mann_whitney(g_in["severity"].to_numpy(), g_out["severity"].to_numpy())
         if len(g_in) >= 2 and len(g_out) >= 2 else {"valid": False, "reason": "Need crashes in both groups"},
     }
+    for t in tests.values():
+        t["descriptive_only"] = True
+        t["inferential"] = False
     return {
         "groups": groups,
         "tests": tests,
         "crashes_used": int(len(df)),
         "excluded_untrusted": excluded_untrusted,
+        "descriptive_only": True,
+        "inferential": False,
         "note": ("Crash-level contrast compares trusted crashes inside exported hotspot circles with trusted crashes "
                  "elsewhere on N1 (district and highway-section filters apply; urban/rural setting does not). "
                  "The 'outside' group includes crashes near hotspots that fell outside the exported circles, and "
-                 "hotspots were selected for crash clustering, so this contrast is descriptive rather than an independent control comparison."),
+                 "hotspots were selected for crash clustering, so this contrast is descriptive only — the p-values "
+                 "describe separation between groups and are not inferential significance tests."),
     }
 
 
@@ -2660,9 +3038,11 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
         })
         if spec.get("context_only"):
             comp["context_only"] = True
+            comp["descriptive_only"] = True
+            comp["inferential"] = False
             comp["test"] = {
                 "valid": False,
-                "reason": "Not tested — context only: hotspot coordinates are crash centroids while controls lie on the N1 centreline.",
+                "reason": "Not tested — context only: hotspot coordinates are crash centroids while controls lie on the N1 centreline, so this buffer-dependent metric reflects how the two site coordinates were constructed.",
             }
         comparisons.append(comp)
 
@@ -2677,6 +3057,7 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
                     return None
                 return block.get(tk)
             comp = _paired_comparison(pairs, lambda p: _get(p["hotspot"]), lambda p: _get(p["control"]))
+            proxy_overlap = tkey in POI_TYPES
             comp.update({
                 "key": f"infra_{tkey}_{catch}m",
                 "label": f"{t['short']} within {catch} m",
@@ -2685,10 +3066,19 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
                 "source": "OpenStreetMap snapshot (data/research/infrastructure_osm.json)",
                 "help": f"Mapped {t['short'].lower()} features within a {catch} m radius of the site point. {t['coverage']}",
                 "coverage_note": t["coverage"], "low_coverage": tkey in LOW_COVERAGE_TYPES,
+                "setting_proxy_overlap": proxy_overlap,
+                "descriptive_only": proxy_overlap,
+                "inferential": not proxy_overlap,
                 "availability": "measured" if comp["n_available"] else "unavailable",
                 "reason": None if comp["n_available"] else "Infrastructure snapshot unavailable for these pairs.",
                 "n_pairs": n_pairs, "n_available_pairs": comp["n_available"],
             })
+            if proxy_overlap:
+                comp["test"] = {
+                    "valid": False,
+                    "reason": ("Not tested — circular with matching: urban/rural setting is defined by mapped "
+                               f"{'/'.join(POI_TYPES)} features within 500 m, so this contrast is mechanically tied to the matched setting."),
+                }
             comparisons.append(comp)
 
     # ---- paired comparisons: land cover
@@ -2729,12 +3119,37 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
             "key": key, "label": label, "group": "crash_burden", "unit": "crashes / deaths / injuries",
             "source": f"Trusted geocoded crashes, {min(available_years) if available_years else ''}–{max(available_years) if available_years else ''}, 1 km radius",
             "help": "Crash history around site coordinates. Hotspot sites were selected for crash clustering, so this contrast is descriptive and selection-related — not an independent estimate of hotspot effect.",
-            "selection_related": True,
+            "selection_related": True, "descriptive_only": True, "inferential": False,
             "availability": "measured" if comp["n_available"] else "unavailable",
             "reason": None if comp["n_available"] else "No trusted crashes available near these pairs.",
             "n_pairs": n_pairs, "n_available_pairs": comp["n_available"],
         })
+        comp["test"] = {
+            "valid": False,
+            "reason": "Not tested — descriptive only: hotspot sites were selected for crash clustering (and controls are matched non-hotspot locations), so the difference is selection-related.",
+        }
         comparisons.append(comp)
+
+    # ---- BH FDR across valid inferential paired tests only
+    inferential = [c for c in comparisons
+                   if (c.get("test") or {}).get("valid")
+                   and not c.get("descriptive_only")
+                   and not c.get("context_only")
+                   and not c.get("selection_related")
+                   and not c.get("setting_proxy_overlap")]
+    for c in comparisons:
+        t = c.get("test") or {}
+        t.setdefault("q", None)
+        t.setdefault("fdr_significant_05", False)
+        t.setdefault("nominal_significant_05", bool(t.get("valid") and (t.get("p") or 1.0) < 0.05))
+    qvals = _bh_fdr([(c["test"] or {}).get("p") for c in inferential])
+    m_inf = len(inferential)
+    for c, qv in zip(inferential, qvals):
+        c["test"]["q"] = qv
+        c["test"]["q_method"] = "Benjamini-Hochberg FDR"
+        c["test"]["q_family_size"] = m_inf
+        c["test"]["fdr_significant_05"] = bool(qv is not None and qv < 0.05)
+        c["test"]["nominal_significant_05"] = bool((c["test"].get("p") or 1.0) < 0.05)
 
     # ---- strata summaries
     def _stratum_rows(attr):
@@ -2813,6 +3228,7 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
         "status": "ok", "generated_at": controls.get("generated_at"),
         "method": controls.get("method"), "match_km": controls.get("match_km"),
         "corridor": controls.get("corridor"), "counts": controls.get("counts"),
+        "unmatched": controls.get("unmatched") or [],
         "notes": controls.get("notes") or [],
         "district_source_counts": dict(Counter(c.get("district_source") or "unknown" for c in control_sites)),
         "landcover_status_counts": dict(Counter((c.get("landcover") or {}).get("status") or "unavailable"
@@ -2824,17 +3240,30 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
     grouped = defaultdict(list)
     for comp in comparisons:
         grouped[comp["group"]].append(comp)
-    valid_tests = [c for c in comparisons if (c.get("test") or {}).get("valid")]
+    valid_tests = [c for c in inferential if (c.get("test") or {}).get("valid")]
     sig_tests = [c for c in valid_tests if (c["test"].get("p") or 1.0) < 0.05]
+    sig_fdr = [c for c in valid_tests if c["test"].get("fdr_significant_05")]
+    descriptive_comps = [c for c in comparisons if c.get("descriptive_only") or c.get("context_only")]
+    circular_comps = [c for c in comparisons if c.get("setting_proxy_overlap")]
 
+    matched_total = len(controls.get("sites") or [])
+    unmatched_sites = controls.get("unmatched") or []
     notes = [
-        "Each hotspot site (yearly hotspot rows clustered within 1 km) is paired 1:1 with a non-hotspot N1 control in the same district, highway section and urban/rural OSM-proxy setting, at least 2 km from any tracked hotspot.",
-        "Controls are matched road locations along N1, not 'safe' locations: they still have crashes nearby, as the 1 km crash-history rows show.",
-        "Paired tests are two-sided Wilcoxon signed-rank tests on hotspot minus control differences; with 22 pairs they are exploratory and only detect large differences.",
+        "Each hotspot site (yearly hotspot rows clustered within 1 km) is paired 1:1 with a non-hotspot N1 control in the same district (Nominatim-verified), highway section and urban/rural OSM-proxy setting, at least 2 km from any tracked hotspot.",
+        "Controls are matched road locations along N1, not 'safe' locations: they still have crashes nearby, as the 1 km crash-history rows show. Crash-burden rows are descriptive only and are not tested.",
+        f"Paired tests are two-sided Wilcoxon signed-rank tests on hotspot minus control differences across valid inferential metrics; q-values are Benjamini-Hochberg FDR-adjusted within that family. With {matched_total} matched pairs the design is exploratory and only detects large differences.",
+        "Circular with matching: the urban/rural proxy is defined by mapped school, market, bus stop, fuel station and commercial-area features within 500 m, so those five infrastructure types are shown descriptively and excluded from inferential tests.",
         "Road width and median width are unavailable in both groups; exposure (traffic volume) and speed limits are unavailable too, so no exposure-adjusted comparison is possible.",
         "Land-cover shares come from the same satellite segmentation model for hotspots (latest imagery year) and controls (matched hotspot's circle radius and imagery year).",
-        "OSM infrastructure coverage is partial and lowest for U-turns, commercial areas, junctions and markets — read low-coverage rows with caution.",
+        "Infrastructure counts use deduplicated OSM features (one physical crossing/bridge/plaza/junction, duplicate POIs merged) with real mapped point/line/polygon geometry: catchments are exact great-circle distances to feature geometry, not centroids or raw OSM element counts. Railway crossings are kept only where a mapped road way meets a mapped railway way (25 m node clustering). OSM coverage is still partial and lowest for U-turns, commercial areas, junctions and markets — read low-coverage rows with caution.",
     ]
+    if unmatched_sites:
+        details = "; ".join(
+            f"{u.get('site_id')} ({u.get('reason') or 'no district-verified candidate'})"
+            for u in unmatched_sites
+        )
+        notes.insert(1, f"Unmatched hotspot site(s) excluded from paired comparisons: {details}. "
+                        "A candidate is never relabelled to the hotspot's district when Nominatim says otherwise.")
     if not pairs:
         notes.insert(0, "No matched pairs satisfy the current filters.")
 
@@ -2857,7 +3286,15 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
             "landcover_pairs_available": landcover_pairs,
             "latest_year": latest_year, "available_years": available_years,
             "mapped_features_total": infra_data.get("feature_count"),
+            "raw_mapped_features_total": (
+                sum(int(v) for v in (infra_data.get("raw_counts_by_type") or {}).values())
+                if infra_data.get("raw_counts_by_type") else None),
             "valid_tests": len(valid_tests), "significant_tests_p05": len(sig_tests),
+            "significant_tests_fdr05": len(sig_fdr),
+            "inferential_tests": len(valid_tests),
+            "descriptive_comparisons": len(descriptive_comps),
+            "circular_comparisons": len(circular_comps),
+            "fdr_family_size": m_inf,
             "crash_level_crashes": crash_level.get("crashes_used"),
             "controls_generated_at": controls.get("generated_at"),
             "match_km": controls.get("match_km"),
@@ -2909,7 +3346,7 @@ def payload_research_hub(bundle: dict) -> dict:
                 {"label": "Hotspot sites", "value": f2["headline"].get("hotspot_sites_total", 0)},
                 {"label": "Matched controls", "value": f2["headline"].get("control_sites_total", 0)},
                 {"label": "Pairs in view", "value": f2["headline"].get("pairs_in_view", 0)},
-                {"label": "Tests p<0.05", "value": f"{f2['headline'].get('significant_tests_p05', 0)} of {f2['headline'].get('valid_tests', 0)}" if f2.get("available") else "—"},
+                {"label": "Tests q<0.05 (FDR)", "value": f"{f2['headline'].get('significant_tests_fdr05', 0)} of {f2['headline'].get('valid_tests', 0)}" if f2.get("available") else "—"},
             ],
         },
         {
@@ -2932,7 +3369,7 @@ def payload_research_hub(bundle: dict) -> dict:
             "reason": f4.get("reason"),
             "highlights": [
                 {"label": "Crashes mapped", "value": f4["headline"].get("spatial_crashes_used", 0)},
-                {"label": "Mapped OSM features", "value": f4["headline"].get("infra_snapshot", {}).get("feature_count")},
+                {"label": "Physical OSM features (deduped)", "value": f4["headline"].get("infra_snapshot", {}).get("feature_count")},
                 {"label": "Near " + (f4["headline"].get("selected_infra_label") or "features") + " ≤500 m", "value": f4["headline"].get("near_crashes", 0)} if f4.get("available") else {"label": "Near features", "value": "—"},
                 {"label": "Excluded geocodes", "value": f4["headline"].get("excluded_untrusted", 0) + f4["headline"].get("excluded_invalid_coordinates", 0)},
             ],
@@ -2963,7 +3400,7 @@ def payload_research_hub(bundle: dict) -> dict:
             "Coverage is limited to built crash datasets. Missing years (" +
             (", ".join(str(y) for y in missing_years) if missing_years else "none") +
             ") are reported as 'No data' and never filled with estimates.",
-            "Infrastructure, urban/rural setting and road geometry come from an OpenStreetMap snapshot and the N1 centreline cache; OSM coverage is partial and mapped counts are not field inventories.",
+            "Infrastructure, urban/rural setting and road geometry come from a deduplicated OpenStreetMap snapshot and the N1 centreline cache; OSM coverage is partial, mapped counts are not field inventories, and spatial results describe association only.",
         ],
     }
 

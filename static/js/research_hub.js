@@ -29,6 +29,12 @@
     });
     var infra = (p.data_quality || {}).infrastructure || {};
     var controls = (p.data_quality || {}).controls || {};
+    var ctrlCounts = controls.counts || {};
+    var matchedControls = ctrlCounts.controls !== undefined ? ctrlCounts.controls : null;
+    var unmatchedSites = ctrlCounts.unmatched_sites || (controls.unmatched || []).length || 0;
+    var controlNote = matchedControls === null ? 'matched control sites unavailable' :
+      R.fmtNum(matchedControls) + ' matched control sites' +
+      (unmatchedSites ? ' (' + R.fmtNum(unmatchedSites) + ' hotspot site unmatched)' : '');
     R.kpis(el, [
       { label: 'Crashes after dedupe', value: R.fmtNum(counts.events_after_dedupe !== undefined ? counts.events_after_dedupe : totalCrashes),
         note: R.fmtNum(counts.duplicates_removed || 0) + ' duplicate report(s) merged' },
@@ -38,8 +44,8 @@
         note: R.fmtNum(counts.hotspot_rows) + ' yearly hotspot rows' },
       { label: 'Trusted spatial geocodes', value: R.fmtNum(counts.spatial_events_used),
         note: R.fmtNum(counts.excluded_from_spatial) + ' excluded from spatial analysis' },
-      { label: 'Mapped OSM features', value: R.fmtNum(infra.feature_count !== null && infra.feature_count !== undefined ? infra.feature_count : null),
-        note: (controls.site_count !== undefined ? controls.site_count : 0) + ' matched control sites', tone: 'accent' }
+      { label: 'Physical OSM features', value: R.fmtNum(infra.feature_count !== null && infra.feature_count !== undefined ? infra.feature_count : null),
+        note: (infra.raw_feature_count ? R.fmtNum(infra.raw_feature_count) + ' raw OSM elements · ' : '') + controlNote, tone: 'accent' }
     ]);
   }
 
@@ -99,23 +105,34 @@
     var s = p.sources || {};
     var infra = s.infrastructure || {};
     var ctrl = s.controls || {};
+    var ctrlMeta = (p.data_quality || {}).controls || {};
+    var ctrlUnmatched = ctrlMeta.unmatched || [];
     var road = s.road || {};
     var html = '<div class="eyebrow">Inputs (read-only)</div><h3>Data sources</h3><dl class="fact-list">' +
       factRow('Crash events', R.esc(s.events || '—')) +
       factRow('Hotspot outputs', R.esc(s.hotspots || '—')) +
       factRow('Land cover', R.esc(s.segmentation || '—')) +
       factRow('OSM infrastructure', infra.status === 'ok'
-        ? R.esc(R.fmtNum(infra.feature_count) + ' features · ' + (infra.license || 'ODbL') + ' · fetched ' + R.fmtDate(infra.fetched_at))
+        ? R.esc(R.fmtNum(infra.feature_count) + ' physical features' +
+          (infra.raw_feature_count ? ' (deduplicated from ' + R.fmtNum(infra.raw_feature_count) + ' raw OSM elements)' : '') +
+          ' · ' + (infra.license || 'ODbL') + ' · fetched ' + R.fmtDate(infra.fetched_at))
         : R.esc(infra.reason || 'unavailable')) +
       factRow('Matched controls', ctrl.status === 'ok'
-        ? R.esc((ctrl.site_count || 0) + ' sites · generated ' + R.fmtDate(ctrl.generated_at))
+        ? R.esc((ctrl.site_count || 0) + ' matched sites' +
+          (ctrlUnmatched.length ? ' · ' + ctrlUnmatched.length + ' hotspot site unmatched (' +
+            ctrlUnmatched.map(function (u) { return u.site_id; }).join(', ') + ')' : '') +
+          ' · generated ' + R.fmtDate(ctrl.generated_at))
         : R.esc(ctrl.reason || 'unavailable')) +
       factRow('N1 road centreline', road.status === 'ok' || road.polyline_count
         ? R.esc((road.polyline_count || 0) + ' polylines · ' + R.fmtNum(road.total_km, 1) + ' km')
         : R.esc(road.reason || 'unavailable')) +
       '</dl>' +
-      '<p class="muted small">' + R.esc((infra.counts_by_type ? 'OSM mapped counts: ' +
-        Object.keys(infra.counts_by_type).sort().map(function (k) { return k + ' ' + infra.counts_by_type[k]; }).join(', ') + '.' : '')) + '</p>';
+      '<p class="muted small">' + R.esc((infra.counts_by_type ? 'OSM physical mapped counts (raw elements in parentheses where deduplicated differ): ' +
+        Object.keys(infra.counts_by_type).sort().map(function (k) {
+          var phys = infra.counts_by_type[k];
+          var raw = infra.raw_counts_by_type ? infra.raw_counts_by_type[k] : null;
+          return k + ' ' + phys + (raw !== null && raw !== undefined && raw !== phys ? ' (' + raw + ' raw)' : '');
+        }).join(', ') + '.' : '')) + '</p>';
     el.innerHTML = html;
   }
 
@@ -140,6 +157,10 @@
     var el = document.getElementById('hubNotes');
     if (!el) return;
     var notes = (p.notes || []).slice();
+    (((p.data_quality || {}).controls || {}).unmatched || []).forEach(function (u) {
+      notes.push('Unmatched hotspot site ' + u.site_id + ': ' + (u.reason || 'no eligible control found') +
+        '. It stays in hotspot analyses but has no matched control pair.');
+    });
     var readErrors = ((p.data_quality || {}).read_errors || []);
     readErrors.forEach(function (err) { notes.push('Dataset read error: ' + (typeof err === 'string' ? err : JSON.stringify(err))); });
     if ((p.data_quality || {}).store_error) notes.push('Store error: ' + p.data_quality.store_error);

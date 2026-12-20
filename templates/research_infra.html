@@ -76,7 +76,7 @@
         <div class="eyebrow">Map</div>
         <h2 id="infraMapTitle">Crashes near the selected infrastructure</h2>
       </div>
-      <p class="section-aside">Mapped features of the selected type are teal markers; crashes within the threshold are orange dots, crashes farther away are pale grey dots. Distances are straight-line.</p>
+      <p class="section-aside">Physical mapped features of the selected type are drawn with their real OSM geometry (teal points, lines and polygons; multipart clusters show every member part); crashes within the threshold are orange dots, crashes farther away are pale grey dots. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items.</p>
     </div>
     <div class="map-layout research-map-layout">
       <div class="map-frame research-map" id="infraMap"></div>
@@ -132,7 +132,7 @@
         <div class="eyebrow">All infrastructure types</div>
         <h2>Distances and threshold counts</h2>
       </div>
-      <p class="section-aside">Click any row to make that infrastructure type the selected one. Low-coverage OSM types carry a caution label.</p>
+      <p class="section-aside">Click any row to make that infrastructure type the selected one. “Physical mapped” is the deduplicated count of real OSM features, with raw OSM element counts shown for comparison. Low-coverage OSM types carry a caution label.</p>
     </div>
     <div class="table-card">
       <div class="table-scroll" id="infraTableWrap"></div>
