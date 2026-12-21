@@ -76,10 +76,13 @@
         <div class="eyebrow">Map</div>
         <h2 id="infraMapTitle">Crashes near the selected infrastructure</h2>
       </div>
-      <p class="section-aside">Physical mapped features of the selected type are drawn with their real OSM geometry (teal points, lines and polygons; multipart clusters show every member part); crashes within the threshold are orange dots, crashes farther away are pale grey dots. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items.</p>
+      <p class="section-aside">Every mapped infrastructure type in the OSM snapshot is drawn with its real geometry in a distinct colour (points, lines and polygons; multipart clusters show every member part). The selected type is drawn bold with a white casing; use the legend below the map to show/hide types or highlight another one. Crashes within the threshold are orange dots, crashes farther away are pale grey. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items.</p>
     </div>
     <div class="map-layout research-map-layout">
-      <div class="map-frame research-map" id="infraMap"></div>
+      <div class="infra-map-col">
+        <div class="map-frame research-map" id="infraMap"></div>
+        <div class="infra-map-legend" id="infraMapLegend" aria-label="Map layers and legend"></div>
+      </div>
       <aside class="side-card" id="infraSide"></aside>
     </div>
   </section>

@@ -3,7 +3,7 @@
   'use strict';
 
   var R = window.N1Research;
-  var state = { data: null, seq: 0, ready: false, defaults: null };
+  var state = { data: null, seq: 0, ready: false, defaults: null, layerOn: {}, infraGroups: [], infraGroupMap: {} };
 
   var AXIS = {
     grid: { color: 'rgba(225,218,203,.7)' },
@@ -139,24 +139,70 @@
     return [{ type: 'point', coords: [[f.lat, f.lon]] }];
   }
 
-  function addMappedFeature(layer, f, fitPts) {
-    var parts = featureGeometryParts(f);
-    var label = R.esc((f.name || (f.subtype || 'Mapped feature')) +
+  var MAP_PANES = [
+    { name: 'infraFarPane', z: 410 },
+    { name: 'crashFarPane', z: 415 },
+    { name: 'crashNearPane', z: 425 },
+    { name: 'infraSelPane', z: 435 }
+  ];
+
+  function ensureMapPanes(map) {
+    MAP_PANES.forEach(function (pd) {
+      if (!map.getPane(pd.name)) {
+        var pane = map.createPane(pd.name);
+        pane.style.zIndex = String(pd.z);
+      }
+    });
+  }
+
+  function clearInfraGroups(reg) {
+    (state.infraGroups || []).forEach(function (g) {
+      if (reg && reg.map && reg.map.hasLayer(g)) reg.map.removeLayer(g);
+    });
+    state.infraGroups = [];
+    state.infraGroupMap = {};
+  }
+
+  function featureLabel(f, meta) {
+    var typeName = (meta && (meta.short || meta.label)) || f.subtype || 'Mapped feature';
+    return R.esc(typeName + ': ' + (f.name || f.subtype || 'mapped feature') +
       (f.osm_id ? ' · OSM ' + (f.osm_type || 'element') + '/' + f.osm_id : '') +
       (f.n_members && f.n_members > 1 ? ' · ' + f.n_members + ' merged OSM members' : ''));
+  }
+
+  function addMappedFeature(layer, f, meta, isSelected, fitPts) {
+    var parts = featureGeometryParts(f);
+    var color = (meta && meta.color) || '#146b5e';
+    var pane = isSelected ? 'infraSelPane' : 'infraFarPane';
+    var label = featureLabel(f, meta);
     parts.forEach(function (part) {
       var type = String((part && (part.type || part.geometry_type)) || f.geometry_type || 'point').toLowerCase();
       var raw = (part && part.coords) || (part && part.length ? part : null) || f.coords || [[f.lat, f.lon]];
       var latlngs = raw.map(function (c) { return [Number(c[0]), Number(c[1])]; });
       latlngs.forEach(function (ll) { fitPts.push(ll); });
-      var shape = null;
+      var shape;
       if (type === 'polygon' && latlngs.length >= 3) {
-        shape = L.polygon(latlngs, { color: '#0f4c42', weight: 1.3, fillColor: '#146b5e', fillOpacity: .3 });
+        if (isSelected) {
+          L.polygon(latlngs, { pane: pane, color: '#ffffff', weight: 4.2, opacity: .55, fill: false, interactive: false }).addTo(layer);
+        }
+        shape = L.polygon(latlngs, {
+          pane: pane, color: color, weight: isSelected ? 2.2 : 1.6,
+          opacity: isSelected ? .96 : .85, fillColor: color,
+          fillOpacity: isSelected ? .40 : .20, interactive: true
+        });
       } else if (type === 'line' && latlngs.length >= 2) {
-        shape = L.polyline(latlngs, { color: '#146b5e', weight: 2.4, opacity: .92 });
+        if (isSelected) {
+          L.polyline(latlngs, { pane: pane, color: '#ffffff', weight: 6.2, opacity: .55, interactive: false }).addTo(layer);
+        }
+        shape = L.polyline(latlngs, {
+          pane: pane, color: color, weight: isSelected ? 3.4 : 2.3,
+          opacity: isSelected ? .98 : .82, interactive: true
+        });
       } else {
         shape = L.circleMarker(latlngs[0], {
-          radius: 4, color: '#ffffff', weight: 1.2, fillColor: '#146b5e', fillOpacity: .92
+          pane: pane, radius: isSelected ? 5.6 : 3.9, color: '#ffffff',
+          weight: isSelected ? 1.8 : 1.0, opacity: isSelected ? 1 : .9,
+          fillColor: color, fillOpacity: isSelected ? .98 : .82, interactive: true
         });
       }
       shape.bindTooltip(label, { direction: 'top', sticky: true });
@@ -164,50 +210,142 @@
     });
   }
 
+  function layerShape(features) {
+    var kinds = {};
+    (features || []).forEach(function (f) {
+      if (f.geometry_type) kinds[f.geometry_type] = true;
+    });
+    if (kinds.polygon) return 'is-polygon';
+    if (kinds.line) return 'is-line';
+    return 'is-point';
+  }
+
+  function fallbackInfraLayers(p, m) {
+    var types = (p.options || {}).infra_types || [];
+    var sel = m.selected_infra;
+    return types.map(function (t) {
+      return {
+        key: t.key, label: t.label, short: t.short, color: t.color || '#146b5e',
+        low_coverage: t.low_coverage, mapped_count: t.mapped_count,
+        features: t.key === sel ? (m.infra_features || []) : []
+      };
+    });
+  }
+
+  function renderLegend(reg, p, layersData, selKey, thr) {
+    var wrap = el('infraMapLegend');
+    if (!wrap) return;
+    var items = layersData.map(function (layerMeta) {
+      var key = layerMeta.key;
+      var on = state.layerOn[key] !== false;
+      var shape = layerShape(layerMeta.features);
+      var color = layerMeta.color || '#146b5e';
+      var isSel = key === selKey;
+      var label = layerMeta.short || layerMeta.label || key;
+      var title = (layerMeta.label || label) + ' · ' + R.fmtNum(layerMeta.mapped_count) + ' mapped physical features' +
+        (layerMeta.low_coverage ? ' · low OSM coverage' : '');
+      return '<div class="infra-legend-item' + (isSel ? ' is-selected' : '') + '" title="' + R.esc(title) + '">' +
+        '<input type="checkbox" id="infraLayer_' + R.esc(key) + '" data-layer="' + R.esc(key) + '"' + (on ? ' checked' : '') +
+        ' aria-label="Show ' + R.esc(label) + ' on the map">' +
+        '<label for="infraLayer_' + R.esc(key) + '"><span class="infra-swatch ' + shape + '" style="--swatch:' + R.esc(color) + '"></span>' +
+        '<span class="infra-legend-name">' + R.esc(label) + (layerMeta.low_coverage ? ' <span class="infra-legend-dagger" title="Low OSM coverage">†</span>' : '') + '</span></label>' +
+        '<button type="button" class="infra-legend-count" data-pick="' + R.esc(key) + '" title="Highlight ' + R.esc(label.toLowerCase()) +
+        ' and reload nearby crash counts">' + R.fmtNum(layerMeta.mapped_count) + '</button></div>';
+    }).join('');
+    wrap.innerHTML = '<div class="infra-legend-head"><span class="eyebrow">Map layers &amp; legend</span>' +
+      '<span class="muted small">All 12 mapped infrastructure types are drawn; the selected type is highlighted. Tick to show/hide; click a count to select.</span></div>' +
+      '<div class="infra-legend-grid">' + items + '</div>' +
+      '<div class="infra-legend-crashes">' +
+      '<span class="legend-item"><i class="crash-swatch is-near"></i>Crashes within ' + R.fmtNum(thr) + ' m</span>' +
+      '<span class="legend-item"><i class="crash-swatch is-far"></i>Crashes farther away</span>' +
+      '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span></div>';
+
+    Array.prototype.forEach.call(wrap.querySelectorAll('input[data-layer]'), function (box) {
+      box.addEventListener('change', function () {
+        var key = box.getAttribute('data-layer');
+        state.layerOn[key] = box.checked;
+        var grp = state.infraGroupMap[key];
+        if (!grp || !reg) return;
+        if (box.checked) reg.map.addLayer(grp);
+        else if (reg.map.hasLayer(grp)) reg.map.removeLayer(grp);
+      });
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('button[data-pick]'), function (btn) {
+      btn.addEventListener('click', function () { selectInfra(btn.getAttribute('data-pick'), true); });
+    });
+  }
+
+  function selectInfra(key, scrollToMap) {
+    if (!el('iInfra') || !key) return;
+    el('iInfra').value = key;
+    load();
+    if (scrollToMap) {
+      var mapEl = el('infraMap');
+      if (mapEl && mapEl.scrollIntoView) mapEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   function renderMap(p) {
-    var main = el('infraMap');
     var reg = R.getMap('infraMap');
     if (!reg) return;
+    ensureMapPanes(reg.map);
+    clearInfraGroups(reg);
     var m = p.map || {};
     var crashes = m.crashes || [];
     var features = m.infra_features || [];
+    var layersData = (m.infra_layers && m.infra_layers.length) ? m.infra_layers : fallbackInfraLayers(p, m);
     var thr = p.headline.selected_threshold_m;
-    var selMeta = find((p.options || {}).infra_types, function (t) { return t.key === m.selected_infra; }) ||
+    var selKey = m.selected_infra;
+    var selMeta = find((p.options || {}).infra_types, function (t) { return t.key === selKey; }) ||
       { short: 'Feature', label: p.headline.selected_infra_label || 'features' };
 
-    var nearLayer = L.layerGroup(), farLayer = L.layerGroup(), featLayer = L.layerGroup();
+    var nearLayer = L.layerGroup(), farLayer = L.layerGroup();
     crashes.forEach(function (cr) {
       if (cr.near) {
         var mk = L.circleMarker([cr.lat, cr.lon], {
-          radius: 4.6, color: '#fff', weight: 1, fillColor: '#e2542c', fillOpacity: .82
+          pane: 'crashNearPane', radius: 4.6, color: '#fff', weight: 1.1, fillColor: '#ff552e', fillOpacity: .90
         });
         mk.bindPopup(popupHtml(cr, thr, selMeta));
         nearLayer.addLayer(mk);
       } else {
         var far = L.circleMarker([cr.lat, cr.lon], {
-          radius: 3, stroke: false, fillColor: '#8d9691', fillOpacity: .42
+          pane: 'crashFarPane', radius: 3, stroke: false, fillColor: '#cbd5e1', fillOpacity: .48
         });
         far.bindPopup(popupHtml(cr, thr, selMeta));
         farLayer.addLayer(far);
       }
     });
-    var fitPts = [];
-    features.forEach(function (f) {
-      addMappedFeature(featLayer, f, fitPts);
-    });
-    var layers = {};
-    layers['Crashes within threshold'] = nearLayer;
-    layers['Crashes farther away'] = farLayer;
-    layers['Mapped ' + selMeta.short.toLowerCase() + ' (point / line / polygon)'] = featLayer;
-    R.setMapLayers(reg, layers, Object.keys(layers));
+    var crashLayers = {};
+    crashLayers['Crashes within threshold'] = nearLayer;
+    crashLayers['Crashes farther away'] = farLayer;
+    R.setMapLayers(reg, crashLayers, Object.keys(crashLayers));
 
+    var fitPts = [];
+    var ordered = layersData.slice().sort(function (a, b) {
+      return (a.key === selKey ? 1 : 0) - (b.key === selKey ? 1 : 0);
+    });
+    ordered.forEach(function (layerMeta) {
+      var isSel = layerMeta.key === selKey;
+      var grp = L.layerGroup();
+      (layerMeta.features || []).forEach(function (f) {
+        addMappedFeature(grp, f, layerMeta, isSel, fitPts);
+      });
+      state.infraGroups.push(grp);
+      state.infraGroupMap[layerMeta.key] = grp;
+      if (state.layerOn[layerMeta.key] !== false) grp.addTo(reg.map);
+    });
+
+    // Fit to the crashes in view (so filters zoom the map); if there are no
+    // crashes in view (e.g. an unbuilt year), fall back to all mapped features.
     var coords = [];
     crashes.forEach(function (cr) { coords.push([cr.lat, cr.lon]); });
-    fitPts.forEach(function (ll) { coords.push(ll); });
-    if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+    if (!coords.length) coords = fitPts.slice();
+    if (coords.length) R.fitBounds(reg, coords, { padding: [26, 26], maxZoom: 12 });
     else reg.map.setView([23.4, 90.9], 8);
 
-    if (el('infraMapTitle')) el('infraMapTitle').textContent = 'Crashes near mapped ' + selMeta.label.toLowerCase();
+    renderLegend(reg, p, layersData, selKey, thr);
+
+    if (el('infraMapTitle')) el('infraMapTitle').textContent = 'All mapped infrastructure types with ' + selMeta.label.toLowerCase() + ' highlighted';
 
     // side card
     var side = el('infraSide');
@@ -223,6 +361,7 @@
       '<p class="muted small">' + (s.low_coverage ? '<span class="data-pill is-partial">Low OSM coverage</span> ' : '<span class="data-pill is-measured">OSM mapped</span> ') +
       'Threshold: <strong>' + R.fmtNum(thr) + ' m</strong></p></div>' +
       '<dl class="fact-list">' +
+      R.popupRow('All mapped types on map', R.fmtNum(m.all_infra_mapped_total) + ' <span class="muted">across ' + R.fmtNum(layersData.length) + ' types</span>') +
       R.popupRow('Physical mapped features (OSM)', R.fmtNum(m.infra_mapped_total) + ' <span class="muted">in snapshot' + (rawCount !== null ? ' · ' + R.fmtNum(rawCount) + ' raw OSM elements' : '') + '</span>') +
       R.popupRow('Crashes within threshold', R.fmtNum(s.near_crashes) + ' <span class="muted">(' + R.fmtPct(p.headline.near_share_pct) + ' of mapped crashes)</span>') +
       R.popupRow('Deaths · injuries near', R.fmtNum((nearBlock || {}).deaths) + ' · ' + R.fmtNum((nearBlock || {}).injuries)) +
@@ -230,7 +369,7 @@
         (nn.p25 !== null && nn.p25 !== undefined ? ' <span class="muted">(IQR ' + R.fmtKm(nn.p25, 2) + ' – ' + R.fmtKm(nn.p75, 2) + ')</span>' : '')) +
       R.popupRow('Mean nearest distance', nn.mean === null || nn.mean === undefined ? '—' : R.fmtKm(nn.mean, 2)) +
       '</dl>' +
-      '<p class="muted small coverage-note">' + R.esc(row ? row.coverage_note : '') + ' Mapped features are drawn with their real OSM point, line or polygon geometry; distances are exact great-circle distances to that geometry.</p>' +
+      '<p class="muted small coverage-note">' + R.esc(row ? row.coverage_note : '') + ' Mapped features are drawn with their real OSM point, line or polygon geometry; all infrastructure types are drawn on the map and the selected type is highlighted. Distances are exact great-circle distances to that geometry.</p>' +
       (mix.valid ? '<div class="mix-test"><span class="eyebrow">Accident-type mix test</span><p>χ² = ' + R.fmtNum(mix.chi2, 2) + ' · df ' + R.fmtNum(mix.dof) +
         ' · p = ' + fmtP(mix.p) + '</p><p class="muted small">Compares categories within ' + R.fmtNum(thr) + ' m with those farther away. ' + R.esc(mix.note || '') + '</p></div>' : '') +
       '<p class="muted small">' + R.esc(s.mix_test_note || '') + '</p>';
@@ -498,13 +637,7 @@
       '<p class="table-hint muted small">Click a row to select that infrastructure type. Counts are crashes within straight-line distance of the nearest mapped feature; “deaths” is deaths on those crashes.</p>';
     R.enableSorting(el('infraTable'));
     Array.prototype.forEach.call(wrap.querySelectorAll('tr.infra-row'), function (row) {
-      function pick() {
-        if (!el('iInfra')) return;
-        el('iInfra').value = row.dataset.infra;
-        load();
-        var mapEl = el('infraMap');
-        if (mapEl && mapEl.scrollIntoView) mapEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
+      function pick() { selectInfra(row.dataset.infra, true); }
       row.addEventListener('click', pick);
       row.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pick(); });
     });
@@ -643,6 +776,7 @@
       var d = state.defaults || { year: 'all', district: 'all', category: 'all', hotspot: 'all', infra: 'market', threshold: '500' };
       var map = { iYear: d.year, iDistrict: d.district, iCategory: d.category, iHotspot: d.hotspot, iInfra: d.infra, iThreshold: d.threshold };
       Object.keys(map).forEach(function (id) { if (el(id)) el(id).value = map[id]; });
+      state.layerOn = {};
       load();
     });
   }

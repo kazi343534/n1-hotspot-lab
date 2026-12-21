@@ -82,7 +82,7 @@ INFRA_TYPES = [
     {"key": "foot_overbridge", "label": "Foot overbridges", "short": "Foot overbridge",
      "coverage": "Mapped footway/pedestrian/steps bridges; OSM coverage is partial."},
     {"key": "uturn", "label": "U-turns / turning loops", "short": "U-turn",
-     "coverage": "Low coverage: only explicitly tagged turning_loop/turning_circle nodes; most N1 U-turns are not tagged as such in OSM."},
+     "coverage": "Tagged turning_loop/turning_circle elements plus N1 median U-turns mapped as paired one-way *_link crossovers between the opposing N1 carriageways (20-120 m links, merged per site); unmapped U-turns and lone unnamed crossover links are not counted."},
     {"key": "bridge", "label": "Road bridges", "short": "Bridge",
      "coverage": "Mapped bridge ways on major roads; OSM coverage is partial."},
     {"key": "toll_plaza", "label": "Toll plazas / gantries", "short": "Toll plaza",
@@ -90,7 +90,7 @@ INFRA_TYPES = [
     {"key": "intersection", "label": "Junctions / intersections", "short": "Junction",
      "coverage": "Mapped traffic signals, roundabouts, motorway junctions and junction=yes; minor at-grade junctions are under-mapped."},
     {"key": "railway_crossing", "label": "Railway level crossings", "short": "Railway crossing",
-     "coverage": "Mapped railway=level_crossing nodes; good where railways are mapped in OSM."},
+     "coverage": "Mapped railway=level_crossing nodes restricted to crossings where an N1 highway way and a railway way share the level-crossing node (dual-carriageway crossings within 100 m merged); side-road crossings are excluded."},
     {"key": "bus_stop", "label": "Bus stops", "short": "Bus stop",
      "coverage": "Mapped highway=bus_stop features; OSM coverage is partial."},
     {"key": "market", "label": "Markets / bazaars", "short": "Market",
@@ -105,6 +105,22 @@ INFRA_TYPES = [
 INFRA_KEYS = [t["key"] for t in INFRA_TYPES]
 INFRA_BY_KEY = {t["key"]: t for t in INFRA_TYPES}
 LOW_COVERAGE_TYPES = {"uturn", "commercial_area", "intersection", "market"}
+# Distinct map colours (one per infrastructure type) shared by the API and the
+# F4 Leaflet map; kept here so the table/legend/map stay consistent.
+INFRA_COLORS = {
+    "flyover": "#f4b942",
+    "foot_overbridge": "#ff7aa2",
+    "uturn": "#c77dff",
+    "bridge": "#35c8f5",
+    "toll_plaza": "#fff176",
+    "intersection": "#ff8c42",
+    "railway_crossing": "#ff3ea5",
+    "bus_stop": "#2fe0b8",
+    "market": "#9be564",
+    "school": "#6ea8ff",
+    "fuel_station": "#ff5f5f",
+    "commercial_area": "#d9a6ff",
+}
 
 CATEGORY_DEFS = [
     {"key": "pedestrian", "label": "Pedestrian-related", "color": "#e2542c",
@@ -2347,6 +2363,24 @@ def _wilcoxon(diffs) -> dict:
 
 
 # --------------------------------------------------------------------------- Feature 4
+def _infra_map_feature(f: dict) -> dict:
+    """Lightweight map payload for one deduplicated OSM infrastructure feature."""
+    gtype = str(f.get("geometry_type") or "point").lower()
+    if gtype not in ("point", "line", "polygon"):
+        gtype = "point"
+    coords = f.get("coords") or [[f["lat"], f["lon"]]]
+    parts = f.get("parts")
+    feat = {
+        "lat": f["lat"], "lon": f["lon"], "name": f.get("name") or "",
+        "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
+        "subtype": f.get("subtype"), "geometry_type": gtype, "coords": coords,
+        "n_members": int(f.get("n_members") or 1),
+    }
+    if isinstance(parts, list) and parts:
+        feat["parts"] = parts
+    return feat
+
+
 def payload_infrastructure(bundle: dict, year=None, district=None, category=None,
                            hotspot=None, infra=None, threshold=None) -> dict:
     """Accident-type and road-infrastructure spatial-association module.
@@ -2391,6 +2425,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         ],
         "infra_types": [{
             "key": t["key"], "label": t["label"], "short": t["short"],
+            "color": INFRA_COLORS[t["key"]],
             "low_coverage": t["key"] in LOW_COVERAGE_TYPES,
             "coverage_note": t["coverage"], "mapped_count": mapped_counts.get(t["key"], 0),
             "raw_mapped_count": raw_mapped_counts.get(t["key"], mapped_counts.get(t["key"], 0)),
@@ -2413,7 +2448,8 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
                 "infra_available": False, "selected_year_missing": year_missing,
             },
             "infra_table": [], "selected": None, "by_category": [], "by_district": [],
-            "by_hotspot": [], "trend": None, "map": {"crashes": [], "infra_features": []},
+            "by_hotspot": [], "trend": None,
+            "map": {"crashes": [], "infra_features": [], "infra_layers": []},
             "limitations": [reason, "Spatial association only — no causal claims are made."],
             "notes": [reason],
         }
@@ -2571,7 +2607,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         "note": "Year filter is not applied to the trend; district, category and hotspot-status filters are.",
     }
 
-    # ---- map payload (crashes used in spatial stats + selected mapped features)
+    # ---- map payload (crashes used in spatial stats + every mapped infrastructure type)
     map_crashes = []
     for i, row in spatial.iterrows():
         dval = float(d_sel[i])
@@ -2584,22 +2620,18 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
             "near": bool(near_mask[i]),
             "place": row["village_area"] or row["police_station"] or "",
         })
-    selected_features = []
-    for f in (infra_data.get("features_by_type") or {}).get(infra_sel, []):
-        gtype = str(f.get("geometry_type") or "point").lower()
-        if gtype not in ("point", "line", "polygon"):
-            gtype = "point"
-        coords = f.get("coords") or [[f["lat"], f["lon"]]]
-        parts = f.get("parts")
-        feat = {
-            "lat": f["lat"], "lon": f["lon"], "name": f.get("name") or "",
-            "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
-            "subtype": f.get("subtype"), "geometry_type": gtype, "coords": coords,
-            "n_members": int(f.get("n_members") or 1),
-        }
-        if isinstance(parts, list) and parts:
-            feat["parts"] = parts
-        selected_features.append(feat)
+    features_by_type = infra_data.get("features_by_type") or {}
+    selected_features = [_infra_map_feature(f) for f in features_by_type.get(infra_sel, [])]
+    infra_layers = []
+    for t in INFRA_TYPES:
+        key = t["key"]
+        infra_layers.append({
+            "key": key, "label": t["label"], "short": t["short"],
+            "color": INFRA_COLORS[key], "low_coverage": key in LOW_COVERAGE_TYPES,
+            "mapped_count": mapped_counts.get(key, 0),
+            "features": [_infra_map_feature(f) for f in features_by_type.get(key, [])],
+        })
+    all_infra_mapped_total = sum(int(v) for v in mapped_counts.values())
 
     low_cov = [f"{INFRA_BY_KEY[k]['short']} ({mapped_counts.get(k, 0)} mapped)" for k in
                ("uturn", "commercial_area", "intersection", "market")]
@@ -2609,6 +2641,8 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         f"OSM mapping completeness varies by type and place. The {mapped_counts.get(infra_sel, 0)} physical {sel_meta['short'].lower()} features"
         + (f" (deduplicated from {int((infra_data.get('raw_counts_by_type') or {}).get(infra_sel, 0))} raw OSM elements)" if infra_data.get("raw_counts_by_type") else "")
         + " in the snapshot are what OSM maps, not a verified field inventory.",
+        "Railway level crossings are restricted to mapped railway=level_crossing nodes shared by both an N1 highway way and a railway way; crossings on side, service or yard roads near N1 are excluded, and dual-carriageway N1 crossings within 100 m are merged into one physical crossing.",
+        "U-turns combine tagged turning_loop/turning_circle elements with N1 median U-turns mapped as paired one-way *_link crossovers between opposing one-way N1 carriageways (20-120 m links, merged per site); a lone unnamed crossover link is treated as a junction slip and excluded, so unmapped or differently mapped U-turns are not counted.",
         "Features are deduplicated physical items with representative point/line/polygon geometry; distances are exact great-circle point-to-geometry distances (not centroid distances) and don't prove a feature caused or prevented a crash.",
         "Low-coverage types to read with caution: " + ", ".join(low_cov) + ".",
         "Distances are straight-line, not travel distance along the highway.",
@@ -2673,9 +2707,12 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         "map": {
             "crashes": map_crashes,
             "infra_features": selected_features,
+            "infra_layers": infra_layers,
             "selected_infra": infra_sel,
+            "selected_infra_color": INFRA_COLORS[infra_sel],
             "threshold_m": thr_sel,
             "infra_mapped_total": mapped_counts.get(infra_sel, 0),
+            "all_infra_mapped_total": all_infra_mapped_total,
         },
         "limitations": limitations,
         "notes": limitations[:4],
@@ -3255,7 +3292,7 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
         "Circular with matching: the urban/rural proxy is defined by mapped school, market, bus stop, fuel station and commercial-area features within 500 m, so those five infrastructure types are shown descriptively and excluded from inferential tests.",
         "Road width and median width are unavailable in both groups; exposure (traffic volume) and speed limits are unavailable too, so no exposure-adjusted comparison is possible.",
         "Land-cover shares come from the same satellite segmentation model for hotspots (latest imagery year) and controls (matched hotspot's circle radius and imagery year).",
-        "Infrastructure counts use deduplicated OSM features (one physical crossing/bridge/plaza/junction, duplicate POIs merged) with real mapped point/line/polygon geometry: catchments are exact great-circle distances to feature geometry, not centroids or raw OSM element counts. Railway crossings are kept only where a mapped road way meets a mapped railway way (25 m node clustering). OSM coverage is still partial and lowest for U-turns, commercial areas, junctions and markets — read low-coverage rows with caution.",
+        "Infrastructure counts use deduplicated OSM features (one physical crossing/bridge/plaza/junction, duplicate POIs merged) with real mapped point/line/polygon geometry: catchments are exact great-circle distances to feature geometry, not centroids or raw OSM element counts. Name-based POI dedupe keeps the full name and the part before the first comma; comma-separated address fragments (road/locality/city) are not treated as alternative names, so distinct markets/schools/stops that share a locality token are not merged. Railway crossings are kept only where an N1 highway way and a mapped railway way share the level-crossing node (25 m node clustering; divided-carriageway N1 crossings within 100 m merged into one physical crossing). U-turns combine tagged turning_loop/turning_circle elements with N1 median U-turns mapped as paired one-way *_link crossovers between opposing one-way N1 carriageways (20-120 m links, directional pairs within 150 m merged per site; a lone unnamed crossover link is excluded as a junction slip). OSM coverage is still partial and lowest for U-turns, commercial areas, junctions and markets — read low-coverage rows with caution.",
     ]
     if unmatched_sites:
         details = "; ".join(

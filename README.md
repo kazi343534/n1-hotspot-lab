@@ -387,20 +387,24 @@ matched controls are Nominatim-verified and have `landcover_status = ok`.
 The module compares **53 metrics** — 4 road-geometry, 36 infrastructure
 (12 types × 250/500/1000 m), 9 land-cover shares, 4 crash-burden figures — with
 two-sided paired Wilcoxon signed-rank tests on valid pair differences (at least
-5 non-zero pairs) and Benjamini–Hochberg FDR across the 17-test family.
-**17 inferential tests are valid; 6 have nominal p < 0.05 and 4 survive
+5 non-zero pairs) and Benjamini–Hochberg FDR across the 18-test family.
+**18 inferential tests are valid; 6 have nominal p < 0.05 and 3 survive
 BH-FDR q < 0.05**:
 
-- lower cropland share (median 15.99% vs 40.88%, p = 0.000041, q = 0.000697);
-- higher mapped built-up proxy share (11.96% vs 5.56%, p = 0.000901, q = 0.007659);
-- higher mapped building share (8.26% vs 3.22%, p = 0.002857, q = 0.01619);
-- more mapped bridges within 1,000 m (median 1 vs 0, mean 1.095 vs 0.429,
-  p = 0.01123, q = 0.047727, 13 non-zero pairs).
+- lower cropland share (median 15.99% vs 40.88%, p = 0.000041, q = 0.000738);
+- higher mapped built-up proxy share (11.96% vs 5.56%, p = 0.000901, q = 0.008109);
+- higher mapped building share (8.26% vs 3.22%, p = 0.002857, q = 0.017142).
 
-Two nominal-only results do **not** survive FDR: foot overbridges within 500 m
-(p = 0.015625, q = 0.053125, 7 non-zero pairs) and grass share (p = 0.04208,
-q = 0.119227). Fifteen low-count infrastructure contrasts have fewer than 5
-non-zero pairs and are **not tested**. Twenty-one comparisons are **descriptive
+Three nominal-only results do **not** survive FDR at 18 tests: more mapped
+bridges within 1,000 m (median 1 vs 0, mean 1.095 vs 0.429, p = 0.01123,
+q = 0.050535, 11 hotspots higher / 2 lower / 8 ties), more mapped foot
+overbridges within 500 m (p = 0.015625, q = 0.05625, 7 hotspots higher /
+0 lower / 14 ties, 9 vs 1 features summed across the 21 pairs) and higher grass
+share (p = 0.04208, q = 0.12624). U-turns produce one valid test at 1 km
+(p = 1.0, 2 higher / 3 lower / 16 ties); the 250 m and 500 m U-turn rows are
+among 14 low-count contrasts (13 infrastructure rows and one road-geometry
+row) that have fewer than 5 non-zero pairs and are **not tested**.
+Twenty-one comparisons are **descriptive
 only**: 15 circular POI rows (bus stop, market, school, fuel station and
 commercial area are used to define the urban/rural setting) and 6 context rows
 (N1 length and nearest distance because hotspot points are crash centroids
@@ -440,19 +444,64 @@ visible.
 ### 4. Accident type and road-infrastructure relationships
 
 A dated OpenStreetMap snapshot (`data/research/infrastructure_osm.json`,
-schema 2, built from the Geofabrik Bangladesh PBF) contributes **3,181
-deduplicated physical features** from **4,167 raw mapped elements** (986
-duplicates or component members merged). It holds **2,732 features across 12
+schema 2, built from the Geofabrik Bangladesh PBF) contributes **2,980
+deduplicated physical features** from **4,187 raw mapped elements** (1,207
+duplicates or component members merged). It holds **2,531 features across 12
 infrastructure types** plus **449 context points** (437 residential areas and
 12 place/town points) used only for the urban/rural proxy. Raw → deduplicated
-counts per type: railway crossings 756 → 277, bridges 321 → 209, flyovers
+counts per type: railway crossings 756 → 3, bridges 321 → 209, flyovers
 51 → 8, foot overbridges 124 → 99, toll plazas 22 → 10, intersections
-198 → 169, U-turns 4 → 4, bus stops 485 → 402, markets 385 → 334, schools
-968 → 851, fuel stations 375 → 341 and commercial areas 29 → 28. The snapshot
-records its provenance: PBF `bangladesh-latest.osm.pbf` (356,362,755 bytes,
-SHA-256 `8bd43207c279fd61778b1a0daf92d4c9a78c7fb4bf2daf3cb0bc121c62d2a300`,
+198 → 169, U-turns 24 → 14, bus stops 485 → 409, markets 385 → 360, schools
+968 → 876, fuel stations 375 → 346 and commercial areas 29 → 28. The snapshot
+was fetched `2026-12-21T07:42:29+00:00` (370.5 s parse) and records its
+provenance: PBF `bangladesh-261216.osm.pbf` (356,362,755 bytes, SHA-256
+`8bd43207c279fd61778b1a0daf92d4c9a78c7fb4bf2daf3cb0bc121c62d2a300`,
 OSM base timestamp `2026-12-16T21:21:18Z`, replication sequence 4971, osmium
 1.16.0), © OpenStreetMap contributors, ODbL 1.0.
+
+**Railway crossings are restricted to the N1 highway itself.** A
+`railway=level_crossing` node is retained only when the same node is shared by
+both a highway way whose `ref` contains `N1` and a mapped railway way; nearby
+level-crossing nodes are clustered within 25 m. Of 346 raw clusters, 69 had no
+mapped road way (143 nodes) and 273 were side-road, service-road, yard or
+otherwise non-N1 crossings (599 nodes), leaving 4 N1 clusters (14 nodes).
+Retained N1 clusters whose centroids lie within 100 m of one another — the two
+one-way carriageways of a divided N1 at the same physical crossing — are merged
+into one feature, leaving **3 physical crossings** (member counts 4, 4 and 6;
+the Cumilla crossing merges two carriageway clusters 47 m apart). All three lie
+within 6 m of the cached N1 centreline (3.4–5.9 m). Crossings on side, service
+or yard roads near the highway are therefore not counted as N1 crossings, and
+1,207 removed elements include the 753 non-N1/duplicate railway-crossing nodes.
+
+**U-turns combine tagged turning points and mapped N1 median crossovers.** A
+`highway=turning_loop` / `turning_circle` element is kept as mapped (4 nodes:
+two unnamed turning circles, “Dwanbazr mor” and “GEC circle”). In addition, an N1 median
+U-turn is recognised when OSM maps it as a pair of one-way `*_link` crossover
+ways (base class matching N1, 20–120 m long) between two distinct one-way
+(`oneway=yes`) N1 carriageways; directional pairs with midpoints within 150 m
+sharing an N1 way are merged into one physical U-turn, and a lone link is kept
+only when its name explicitly says U-turn / ইউ-টার্ন. Of 59,353 short candidate
+ways examined, 21 qualified as one-way N1 crossover links: 20 formed 10 paired
+physical U-turn sites (two line parts each, including the named “Sanarpar
+Uturn” / “মৌচাক ইউটার্ন” pair) and 1 unpaired unnamed link was excluded as a
+junction slip. Together with the 4 tagged points this gives **14 physical
+U-turns from 24 raw mapped elements** (20 directional links merged into 10
+paired sites; 4 point features and 10 two-part line features). Two-way
+connectors are excluded, and U-turns that are not mapped this way are not
+counted. Tagged nodes are kept one per OSM element; the two unnamed/“Dwanbazr
+mor” turning-circle nodes about 25 m apart are retained as two mapped elements
+because OSM does not say whether they are opposite carriageways or a duplicate.
+
+**POI names no longer merge on comma-separated address fragments.** Name
+matching keeps the full normalised name plus the part before the first comma
+(while still honouring semicolon/pipe-separated alternatives and alias tags);
+trailing comma-separated road/locality/city fragments are not treated as
+alternative names. This prevents distinct markets, schools, bus stops or fuel
+stations that merely share a locality token from being merged, so the current
+snapshot has 360 markets (385 raw, 25 merged), 876 schools (968 raw, 92
+merged), 409 bus stops (485 raw, 76 merged) and 346 fuel stations (375 raw, 29
+merged). Name-based deduplication still cannot prove that two differently
+named nearby POIs are distinct physical places.
 
 For every trusted crash, straight-line great-circle distance to the nearest
 mapped feature of each type is computed from real point/line/polygon geometry,
@@ -464,21 +513,32 @@ weighted by area/length), while every distance query uses the full geometry.
 
 The page uses thresholds of 100 m, 250 m, 500 m and 1 km. Spatial statistics
 use the 419 crashes with trusted geocodes (4 untrusted records are excluded and
-shown as excluded). Default view: markets within 500 m hold 251 of 419 crashes
-(59.9%, 513 deaths, 764 injuries); their category-mix difference is exploratory
-and not significant (chi-square 9.30, df = 6, p = 0.15733; 21.4% of expected
+shown as excluded). Default view: markets within 500 m hold 253 of 419 crashes
+(60.4%, 516 deaths, 768 injuries); their category-mix difference is exploratory
+and not significant (chi-square 9.75, df = 6, p = 0.1354; 21.4% of expected
 cells below 5). Median nearest distance is 0.344 km for markets, 0.383 km for
 bus stops, 0.401 km for schools, 0.467 km for fuel stations, 0.613 km for
-bridges, 1.623 km for foot overbridges and 8.02 km for railway crossings. At
-500 m, 238 crashes are near a mapped school, 218 near a bus stop, 218 near a
-fuel station, 186 near a bridge, 105 near a foot overbridge and 31 near a
-railway crossing (mapped feature counts: 851, 402, 341, 209, 99 and 277
-respectively). The page has an infrastructure table across all four thresholds,
-category/district/hotspot breakdowns, a 2015–2026 trend (trusted spatial
-crashes only: 2015–2019 totals 25, 104, 95, 97, 98; near-market-500 m 16, 57,
-59, 54, 65; 2020–2026 stay missing; the year filter is not applied to the
-trend, while district, category and hotspot filters are), a Leaflet map of
-crashes and selected features, and low-coverage warnings. **Everything here is
+bridges, 1.623 km for foot overbridges, 13.131 km for U-turns (mean 15.202 km,
+IQR 3.328–27.886 km, max 43.517 km) and 31.732 km for railway crossings
+(mean 36.79 km, IQR 18.159–54.309 km, max 82.052 km). At 500 m, 238 crashes
+are near a mapped school, 218 near a bus stop, 218 near a fuel station, 186
+near a bridge, 105 near a foot overbridge, 27 near a U-turn and 3 near a
+railway crossing (mapped feature counts: 876, 409, 346, 209, 99, 14 and 3
+respectively); 43 crashes lie within 1 km of a mapped U-turn. No crash lies
+within 250 m of a retained railway crossing; the 3 crashes within 500 m
+occurred in 2016 (2 crashes, 7 deaths) and 2017 (1 crash, 3 deaths), in
+Cumilla (2 of 190 crashes) and Chattogram (1 of 103), and 9 crashes (22
+deaths, 20 injuries) lie within 1 km. The page has an infrastructure table
+across all four thresholds, category/district/hotspot breakdowns, a 2015–2026
+trend (trusted spatial crashes only: 2015–2019 totals 25, 104, 95, 97, 98;
+near-market-500 m 16, 57, 59, 54, 67; near-railway-500 m 0, 2, 1, 0, 0;
+2020–2026 stay missing; the year filter is not applied to the trend, while
+district, category and hotspot filters are), a Leaflet map, and low-coverage
+warnings. The map shows **all 12 infrastructure types at once** in distinct
+colours (2,531 mapped features plus 449 context points = 2,980) with a legend
+below the map carrying a checkbox and clickable count for every type; the
+selected type is highlighted on top, and crash layers sit in the Leaflet layer
+control. **Everything here is
 a spatial association, not a causal effect.** Low-coverage types (U-turns,
 commercial areas, intersections, markets) are flagged because OSM mapping is
 partial; mapped counts are minimum mapped counts, not a complete inventory, and
@@ -521,11 +581,18 @@ deployment) rather than committed:
 ```bash
 # 1) OSM infrastructure snapshot (schema 2) -> data/research/infrastructure_osm.json
 #    Needs `python -m pip install osmium`; downloads the Geofabrik Bangladesh
-#    extract unless --pbf points to a local copy. A full PBF parse takes ~10 min
-#    and writes deduplicated physical features, real geometry, per-type raw and
-#    physical counts and PBF SHA-256/timestamp provenance.
+#    extract unless --pbf points to a local copy. A full PBF parse takes ~6–10
+#    min and writes deduplicated physical features, real geometry, per-type raw
+#    and physical counts and PBF SHA-256/timestamp provenance. Railway level
+#    crossings are kept only where an N1 highway way and a mapped railway way
+#    share the level_crossing node (side-road/service/yard crossings excluded),
+#    and N1 clusters within 100 m (divided carriageways) are merged. U-turns
+#    combine tagged turning_loop/turning_circle elements with paired one-way
+#    N1 *_link median crossovers (20–120 m, pairs within 150 m merged). POI
+#    name matching uses the full name and the part before the first comma only,
+#    not comma-separated address fragments.
 ../n1env/bin/python3 research_osm_fetch.py
-# or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-latest.osm.pbf --out /path/to/output.json
+# or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-261216.osm.pbf --out /path/to/output.json
 
 # 2) Matched control sites -> data/research/control_sites.json (+ caches)
 #    Reads road_cache_N1.json, the OSM snapshot and existing hotspot land cover;
@@ -546,10 +613,13 @@ hub shows the source status.
 ../n1env/bin/python3 -m unittest tests.test_research -v
 ```
 
-49 `unittest` tests cover the classifier rules and cache safety, clustering,
-status rules, synthetic and production control-matching constraints,
+53 `unittest` tests cover the classifier rules and cache safety, clustering,
+status rules, N1-only railway-crossing filtering and 100 m dual-carriageway
+merging, U-turn crossover extraction/pairing and comma-address POI name
+matching, synthetic and production control-matching constraints,
 polygon-centroid/representative-point precision and snapshot schema-2 counts
-and geometry grounding, all four module payloads and filters, the hub, strict
+and geometry grounding, all four module payloads (including the all-type F4
+map layers and crash-to-N1 rail proximity) and filters, the hub, strict
 JSON responses, all five research pages/APIs and the existing
 pages/routes/assets. Pure rule tests always run; production-data tests skip
 cleanly when `data/` is absent.
@@ -564,27 +634,49 @@ cleanly when `data/` is absent.
   F1's aspatial classification totals. Crash-record deduplication removed 0
   records in the current build.
 - The OSM infrastructure snapshot is a single dated extract (OSM base
-  `2026-12-16T21:21:18Z`) with partial coverage: **4,167 raw mapped elements
-  were deduplicated to 3,181 physical features (986 merged/removed)**. OSM
-  mapping completeness and ground truth **cannot be verified in the field**;
-  mapped counts are minimum mapped counts, not a complete inventory. U-turns,
-  commercial areas, intersections and markets are low-coverage types. Road
-  width, median width, traffic volume and posted speed limits are not available
-  in the source data and are listed as unavailable rather than estimated.
-  Representative label coordinates come from geometry (area centroid /
-  half-length midpoint / point; multipart weighted average) and may fall
-  outside an individual part of a multipart feature, though inside its combined
-  bounding box; all distance calculations use the full point/line/polygon
-  geometry.
+  `2026-12-16T21:21:18Z`, fetched `2026-12-21T07:42:29+00:00`) with partial
+  coverage: **4,187 raw mapped elements were deduplicated to 2,980 physical
+  features (1,207 merged/removed)**. Railway level crossings are restricted to
+  mapped `railway=level_crossing` nodes shared by both an N1 highway way (ref
+  contains `N1`) and a mapped railway way, with divided-carriageway N1 clusters
+  within 100 m merged into one physical crossing; side-road, service and yard
+  crossings near N1 are excluded, so a real N1 crossing that is unmapped or not
+  connected to an N1 way in OSM cannot be counted. Retained crossings: 3 (from
+  756 raw nodes; 4 N1 clusters, 14 valid nodes, 1 merge within 100 m, 273
+  clusters/599 nodes not on N1 and 69 clusters/143 nodes with no mapped road
+  way excluded). U-turns combine explicitly tagged
+  `highway=turning_loop`/`turning_circle` elements with N1 median U-turns
+  mapped as paired one-way `*_link` crossovers between opposing one-way N1
+  carriageways (20–120 m links, directional pairs within 150 m merged into one
+  site; a lone unnamed crossover link is excluded as a junction slip); U-turns
+  not mapped in either form cannot be counted, and the resulting 14 physical
+  U-turns (4 tagged points + 10 paired crossover sites) are a mapped minimum.
+  Tagged turning nodes are kept one per OSM element, so the two turning-circle
+  nodes about 25 m apart at Dwanbazr mor remain two mapped elements rather than
+  a guessed merge.
+  Name-based POI dedupe keeps the full normalised name plus the part before the
+  first comma and does not treat comma-separated address fragments as
+  alternative names, so distinct POIs sharing a locality token are not merged;
+  conversely, differently named nearby duplicates of one physical POI may stay
+  as separate mapped features. OSM mapping completeness and ground truth
+  **cannot be verified in the field**; mapped counts are minimum mapped counts,
+  not a complete inventory. U-turns, commercial areas, intersections and
+  markets are low-coverage types. Road width, median width, traffic volume and
+  posted speed limits are not available in the source data and are listed as
+  unavailable rather than estimated. Representative label coordinates come from
+  geometry (area centroid / half-length midpoint / point; multipart weighted
+  average) and may fall outside an individual part of a multipart feature,
+  though inside its combined bounding box; all distance calculations use the
+  full point/line/polygon geometry.
 - Urban/rural setting is an OSM POI proxy; land-cover shares come from a
   pretrained segmentation model, not ground survey; the N1 land cover is
   inferred. District matching in F2 relies on Nominatim reverse geocoding and
   cannot be field-verified beyond the returned district.
 - Module 2 has **21 matched pairs (S06 unmatched)** and paired tests are
-  exploratory: only 17 inferential tests are valid, BH-FDR q-values are computed
-  within that 17-test family, 21 comparisons are descriptive only (15 circular
-  with the urban/rural proxy) and 15 low-count infrastructure contrasts are not
-  tested. Crash-level p-values are descriptive separation only. The
+  exploratory: only 18 inferential tests are valid, BH-FDR q-values are computed
+  within that 18-test family, 21 comparisons are descriptive only (15 circular
+  with the urban/rural proxy) and 14 low-count contrasts (13 infrastructure
+  rows and one road-geometry row) are not tested. Crash-level p-values are descriptive separation only. The
   hotspot/control comparison is an observational contrast, not a causal
   evaluation. Module 4 reports spatial associations only; category-mix
   chi-square tests are exploratory with expected cells below 5, and the F4
