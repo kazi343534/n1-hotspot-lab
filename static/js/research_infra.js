@@ -3,7 +3,17 @@
   'use strict';
 
   var R = window.N1Research;
-  var state = { data: null, seq: 0, ready: false, defaults: null, layerOn: {}, infraGroups: [], infraGroupMap: {} };
+  var N = window.N1;
+  var state = {
+    data: null, seq: 0, ready: false, defaults: null, layerOn: {}, infraGroups: [], infraGroupMap: {},
+    infraTypes: [], vectorRenderer: null, selectedGroup: null, selectedKey: null,
+    crashNearLayer: null, crashFarLayer: null,
+    manualPins: [], manualLoaded: false, manualError: '', manualShow: true, drawGeom: 'point',
+    manualShapeGroup: null, manualMarkerGroup: null, draftGroup: null, placingGroup: null,
+    manualMarkers: {}, draftMarker: null, rubberLine: null,
+    placing: null, draft: null, draftRedrawn: false, editingId: null, formMode: null,
+    confirmDeleteId: null, manualSaving: false, mapClickBound: false
+  };
 
   var AXIS = {
     grid: { color: 'rgba(225,218,203,.7)' },
@@ -58,6 +68,8 @@
       return { value: t.key, label: t.label + ' · ' + t.mapped_count + ' physical mapped' + raw + (t.low_coverage ? ' (low coverage)' : '') };
     }), f.infra || 'market');
     R.setOptions(el('iThreshold'), (o.thresholds || []).map(function (t) { return { value: String(t.value), label: t.label }; }), String(f.threshold || 500));
+    state.infraTypes = (o.infra_types || []).slice();
+    populateManualPinTypes();
     state.defaults = {
       year: 'all', district: 'all', category: 'all', hotspot: 'all',
       infra: 'market', threshold: '500'
@@ -139,11 +151,16 @@
     return [{ type: 'point', coords: [[f.lat, f.lon]] }];
   }
 
+  // One shared canvas renderer draws every vector layer (all OSM infrastructure
+  // types + crashes + manual shapes) so click / hover hit-testing sees every
+  // layer.  Separate per-pane canvases would stack on top of each other and the
+  // top canvas would swallow clicks meant for features drawn below it.  Draw
+  // order inside the shared canvas reproduces the old pane stacking and is
+  // managed by restackVectorOrder().
   var MAP_PANES = [
-    { name: 'infraFarPane', z: 410 },
-    { name: 'crashFarPane', z: 415 },
-    { name: 'crashNearPane', z: 425 },
-    { name: 'infraSelPane', z: 435 }
+    { name: 'infraVectorPane', z: 430 },
+    { name: 'manualPinPane', z: 445 },
+    { name: 'manualDraftPane', z: 448 }
   ];
 
   function ensureMapPanes(map) {
@@ -155,25 +172,110 @@
     });
   }
 
+  function vectorRenderer(map) {
+    // tolerance widens the click/hover hit area around thin lines and small
+    // dots so every feature is comfortably clickable on the shared canvas.
+    if (!state.vectorRenderer) state.vectorRenderer = L.canvas({ pane: 'infraVectorPane', padding: 0.1, tolerance: 5 });
+    return state.vectorRenderer;
+  }
+
+  function restackVectorOrder(reg) {
+    if (!reg || !reg.map) return;
+    var map = reg.map;
+    (state.infraGroups || []).forEach(function (g) {
+      if (g !== state.selectedGroup && map.hasLayer(g) && g.bringToFront) g.bringToFront();
+    });
+    if (state.crashFarLayer && map.hasLayer(state.crashFarLayer) && state.crashFarLayer.bringToFront) state.crashFarLayer.bringToFront();
+    if (state.crashNearLayer && map.hasLayer(state.crashNearLayer) && state.crashNearLayer.bringToFront) state.crashNearLayer.bringToFront();
+    if (state.selectedGroup && map.hasLayer(state.selectedGroup) && state.selectedGroup.bringToFront) state.selectedGroup.bringToFront();
+    if (state.manualShapeGroup && map.hasLayer(state.manualShapeGroup) && state.manualShapeGroup.bringToFront) state.manualShapeGroup.bringToFront();
+    if (state.placingGroup && map.hasLayer(state.placingGroup) && state.placingGroup.bringToFront) state.placingGroup.bringToFront();
+    if (state.draftGroup && map.hasLayer(state.draftGroup) && state.draftGroup.bringToFront) state.draftGroup.bringToFront();
+  }
+
   function clearInfraGroups(reg) {
     (state.infraGroups || []).forEach(function (g) {
       if (reg && reg.map && reg.map.hasLayer(g)) reg.map.removeLayer(g);
     });
     state.infraGroups = [];
     state.infraGroupMap = {};
+    state.selectedGroup = null;
+    state.selectedKey = null;
+    state.crashNearLayer = null;
+    state.crashFarLayer = null;
+  }
+
+  function typeLower(name) {
+    var text = String(name || 'feature');
+    return /^[A-Z]-/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+  }
+
+  function fmtLatLon(lat, lon) {
+    var a = Number(lat), b = Number(lon);
+    if (!isFinite(a) || !isFinite(b)) return '—';
+    return a.toFixed(5) + ', ' + b.toFixed(5);
+  }
+
+  function featureDisplayName(f, meta) {
+    var name = String(f && f.name ? f.name : '').trim();
+    if (name) return name;
+    var typeName = (meta && (meta.short || meta.label)) || R.titleCase((f && f.subtype) || 'mapped feature');
+    return 'Unnamed ' + typeLower(typeName);
+  }
+
+  function featureGeometryLabel(f) {
+    var type = String((f && f.geometry_type) || 'point').toLowerCase();
+    var base = type === 'polygon' ? 'Polygon' : type === 'line' ? 'Line' : 'Point';
+    var parts = featureGeometryParts(f);
+    return parts.length > 1 ? base + ' · ' + parts.length + ' geometry parts' : base;
   }
 
   function featureLabel(f, meta) {
-    var typeName = (meta && (meta.short || meta.label)) || f.subtype || 'Mapped feature';
-    return R.esc(typeName + ': ' + (f.name || f.subtype || 'mapped feature') +
+    var typeName = (meta && (meta.short || meta.label)) || R.titleCase(f.subtype || 'Mapped feature');
+    return R.esc(typeName + ': ' + featureDisplayName(f, meta) +
       (f.osm_id ? ' · OSM ' + (f.osm_type || 'element') + '/' + f.osm_id : '') +
       (f.n_members && f.n_members > 1 ? ' · ' + f.n_members + ' merged OSM members' : ''));
   }
 
-  function addMappedFeature(layer, f, meta, isSelected, fitPts) {
+  function featurePopupHtml(f, meta, isSelected) {
+    var name = String(f.name || '').trim();
+    var typeName = (meta && (meta.short || meta.label)) || R.titleCase(f.subtype || 'mapped feature');
+    var color = (meta && meta.color) || '#146b5e';
+    var title = featureDisplayName(f, meta);
+    var html = '<div class="research-popup infra-popup" data-osm-feature="1">' +
+      '<div class="infra-popup-kicker"><span class="infra-popup-swatch" style="background:' + R.esc(color) + '"></span>' +
+      R.esc(typeName) + ' <span class="muted">· OSM mapped' + (isSelected ? ' · selected type' : '') + '</span></div>' +
+      '<div class="infra-popup-title' + (name ? '' : ' is-unnamed') + '">' + R.esc(title) + '</div>';
+    if (!name) {
+      html += '<p class="infra-popup-note">No name is recorded in OpenStreetMap for this ' + R.esc(typeLower(typeName)) +
+        '. The snapshot leaves the name empty rather than guessing one.</p>';
+    }
+    var variants = f.name_variants || [];
+    if (variants.length) {
+      html += '<div class="popup-row is-stack"><span>Also named in OSM</span><strong>' +
+        variants.map(function (v) { return R.esc(v); }).join(' · ') + '</strong></div>';
+    }
+    html += R.popupRow('OSM category', R.esc(f.subtype || typeName));
+    if (f.osm_type || f.osm_id) {
+      html += R.popupRow('OSM element', R.esc((f.osm_type || 'element') + '/' +
+        (f.osm_id === null || f.osm_id === undefined ? '—' : f.osm_id)));
+    }
+    html += R.popupRow('Geometry', R.esc(featureGeometryLabel(f)));
+    if (f.n_members && f.n_members > 1) html += R.popupRow('Merged OSM members', R.fmtNum(f.n_members));
+    var tags = f.tags || {};
+    var tagKeys = Object.keys(tags);
+    if (tagKeys.length) {
+      html += '<div class="popup-row is-stack"><span>OSM tags</span><strong>' +
+        tagKeys.map(function (k) { return R.esc(k + '=' + tags[k]); }).join(' · ') + '</strong></div>';
+    }
+    html += R.popupRow('Location', fmtLatLon(f.lat, f.lon));
+    html += '<p class="infra-popup-foot">From the dated OSM snapshot — mapped, not field-verified. Counts are physical mapped features.</p></div>';
+    return html;
+  }
+
+  function addMappedFeature(layer, f, meta, isSelected, fitPts, renderer) {
     var parts = featureGeometryParts(f);
     var color = (meta && meta.color) || '#146b5e';
-    var pane = isSelected ? 'infraSelPane' : 'infraFarPane';
     var label = featureLabel(f, meta);
     parts.forEach(function (part) {
       var type = String((part && (part.type || part.geometry_type)) || f.geometry_type || 'point').toLowerCase();
@@ -183,29 +285,32 @@
       var shape;
       if (type === 'polygon' && latlngs.length >= 3) {
         if (isSelected) {
-          L.polygon(latlngs, { pane: pane, color: '#ffffff', weight: 4.2, opacity: .55, fill: false, interactive: false }).addTo(layer);
+          L.polygon(latlngs, { renderer: renderer, color: '#ffffff', weight: 4.2, opacity: .55, fill: false, interactive: false }).addTo(layer);
         }
         shape = L.polygon(latlngs, {
-          pane: pane, color: color, weight: isSelected ? 2.2 : 1.6,
+          renderer: renderer, color: color, weight: isSelected ? 2.2 : 1.6,
           opacity: isSelected ? .96 : .85, fillColor: color,
           fillOpacity: isSelected ? .40 : .20, interactive: true
         });
       } else if (type === 'line' && latlngs.length >= 2) {
         if (isSelected) {
-          L.polyline(latlngs, { pane: pane, color: '#ffffff', weight: 6.2, opacity: .55, interactive: false }).addTo(layer);
+          L.polyline(latlngs, { renderer: renderer, color: '#ffffff', weight: 6.2, opacity: .55, interactive: false }).addTo(layer);
         }
         shape = L.polyline(latlngs, {
-          pane: pane, color: color, weight: isSelected ? 3.4 : 2.3,
+          renderer: renderer, color: color, weight: isSelected ? 3.4 : 2.3,
           opacity: isSelected ? .98 : .82, interactive: true
         });
       } else {
         shape = L.circleMarker(latlngs[0], {
-          pane: pane, radius: isSelected ? 5.6 : 3.9, color: '#ffffff',
+          renderer: renderer, radius: isSelected ? 5.6 : 3.9, color: '#ffffff',
           weight: isSelected ? 1.8 : 1.0, opacity: isSelected ? 1 : .9,
           fillColor: color, fillOpacity: isSelected ? .98 : .82, interactive: true
         });
       }
       shape.bindTooltip(label, { direction: 'top', sticky: true });
+      shape.bindPopup(function () { return featurePopupHtml(f, meta, isSelected); }, {
+        maxWidth: 330, minWidth: 240, autoPanPadding: [26, 26]
+      });
       layer.addLayer(shape);
     });
   }
@@ -253,11 +358,12 @@
         ' and reload nearby crash counts">' + R.fmtNum(layerMeta.mapped_count) + '</button></div>';
     }).join('');
     wrap.innerHTML = '<div class="infra-legend-head"><span class="eyebrow">Map layers &amp; legend</span>' +
-      '<span class="muted small">All 12 mapped infrastructure types are drawn; the selected type is highlighted. Tick to show/hide; click a count to select.</span></div>' +
+      '<span class="muted small">All 12 mapped infrastructure types are drawn; the selected type is highlighted. Tick to show/hide; click a count to select; click any mapped feature for its name and OSM details.</span></div>' +
       '<div class="infra-legend-grid">' + items + '</div>' +
       '<div class="infra-legend-crashes">' +
       '<span class="legend-item"><i class="crash-swatch is-near"></i>Crashes within ' + R.fmtNum(thr) + ' m</span>' +
       '<span class="legend-item"><i class="crash-swatch is-far"></i>Crashes farther away</span>' +
+      '<span class="legend-item"><span class="manual-legend-pin" aria-hidden="true"></span>Manual pin (not in OSM counts)</span>' +
       '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span></div>';
 
     Array.prototype.forEach.call(wrap.querySelectorAll('input[data-layer]'), function (box) {
@@ -266,7 +372,7 @@
         state.layerOn[key] = box.checked;
         var grp = state.infraGroupMap[key];
         if (!grp || !reg) return;
-        if (box.checked) reg.map.addLayer(grp);
+        if (box.checked) { reg.map.addLayer(grp); restackVectorOrder(reg); }
         else if (reg.map.hasLayer(grp)) reg.map.removeLayer(grp);
       });
     });
@@ -289,7 +395,9 @@
     var reg = R.getMap('infraMap');
     if (!reg) return;
     ensureMapPanes(reg.map);
+    bindMapEvents(reg);
     clearInfraGroups(reg);
+    var renderer = vectorRenderer(reg.map);
     var m = p.map || {};
     var crashes = m.crashes || [];
     var features = m.infra_features || [];
@@ -299,17 +407,17 @@
     var selMeta = find((p.options || {}).infra_types, function (t) { return t.key === selKey; }) ||
       { short: 'Feature', label: p.headline.selected_infra_label || 'features' };
 
-    var nearLayer = L.layerGroup(), farLayer = L.layerGroup();
+    var nearLayer = L.featureGroup(), farLayer = L.featureGroup();
     crashes.forEach(function (cr) {
       if (cr.near) {
         var mk = L.circleMarker([cr.lat, cr.lon], {
-          pane: 'crashNearPane', radius: 4.6, color: '#fff', weight: 1.1, fillColor: '#ff552e', fillOpacity: .90
+          renderer: renderer, radius: 4.6, color: '#fff', weight: 1.1, fillColor: '#ff552e', fillOpacity: .90
         });
         mk.bindPopup(popupHtml(cr, thr, selMeta));
         nearLayer.addLayer(mk);
       } else {
         var far = L.circleMarker([cr.lat, cr.lon], {
-          pane: 'crashFarPane', radius: 3, stroke: false, fillColor: '#cbd5e1', fillOpacity: .48
+          renderer: renderer, radius: 3, stroke: false, fillColor: '#cbd5e1', fillOpacity: .48
         });
         far.bindPopup(popupHtml(cr, thr, selMeta));
         farLayer.addLayer(far);
@@ -319,6 +427,8 @@
     crashLayers['Crashes within threshold'] = nearLayer;
     crashLayers['Crashes farther away'] = farLayer;
     R.setMapLayers(reg, crashLayers, Object.keys(crashLayers));
+    state.crashNearLayer = nearLayer;
+    state.crashFarLayer = farLayer;
 
     var fitPts = [];
     var ordered = layersData.slice().sort(function (a, b) {
@@ -326,14 +436,16 @@
     });
     ordered.forEach(function (layerMeta) {
       var isSel = layerMeta.key === selKey;
-      var grp = L.layerGroup();
+      var grp = L.featureGroup();
       (layerMeta.features || []).forEach(function (f) {
-        addMappedFeature(grp, f, layerMeta, isSel, fitPts);
+        addMappedFeature(grp, f, layerMeta, isSel, fitPts, renderer);
       });
       state.infraGroups.push(grp);
       state.infraGroupMap[layerMeta.key] = grp;
+      if (isSel) { state.selectedGroup = grp; state.selectedKey = layerMeta.key; }
       if (state.layerOn[layerMeta.key] !== false) grp.addTo(reg.map);
     });
+    restackVectorOrder(reg);
 
     // Fit to the crashes in view (so filters zoom the map); if there are no
     // crashes in view (e.g. an unbuilt year), fall back to all mapped features.
@@ -344,6 +456,7 @@
     else reg.map.setView([23.4, 90.9], 8);
 
     renderLegend(reg, p, layersData, selKey, thr);
+    renderManualPinsOnMap();
 
     if (el('infraMapTitle')) el('infraMapTitle').textContent = 'All mapped infrastructure types with ' + selMeta.label.toLowerCase() + ' highlighted';
 
@@ -384,6 +497,1169 @@
       R.popupRow('Nearest ' + R.esc(selMeta.short.toLowerCase()), cr.nearest_km === null ? '—' : R.fmtKm(cr.nearest_km, 3)) +
       R.popupRow('Status', cr.near ? 'Within ' + R.fmtNum(thr) + ' m' : 'Farther than ' + R.fmtNum(thr) + ' m') +
       R.popupRow('Place', R.esc(cr.place || '—')) + '</div>';
+  }
+
+  /* ------------------------------------------- manual infrastructure pins */
+  function requestJson(url, method, body) {
+    var opts = { method: method, headers: { 'Content-Type': 'application/json' } };
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    return N.request(url, opts);
+  }
+
+  function errMessage(err) {
+    return err && err.message ? err.message : String(err);
+  }
+
+  function findPin(id) {
+    return find(state.manualPins || [], function (p) { return p.id === id; });
+  }
+
+  function replacePin(updated) {
+    for (var i = 0; i < state.manualPins.length; i += 1) {
+      if (state.manualPins[i].id === updated.id) { state.manualPins[i] = updated; return; }
+    }
+    state.manualPins.push(updated);
+  }
+
+  function typeMeta(key) {
+    return find(state.infraTypes, function (t) { return t.key === key; });
+  }
+
+  function pinColor(pin) {
+    return (pin && pin.type_color) || (typeMeta(pin && pin.type) || {}).color || '#e2542c';
+  }
+
+  /* Geometry helpers — kept in step with research_manual_infra.py. */
+  function round6(v) { return Number(Number(v).toFixed(6)); }
+
+  function geometryTypeOf(pin) {
+    return pin && pin.geometry_type ? pin.geometry_type : 'point';
+  }
+
+  function pinCoords(pin) {
+    if (pin && pin.coords && pin.coords.length) {
+      return pin.coords.map(function (c) { return [Number(c[0]), Number(c[1])]; });
+    }
+    return [[Number(pin.lat), Number(pin.lon)]];
+  }
+
+  function geometryWord(g) { return g === 'polygon' ? 'area' : g === 'line' ? 'line' : 'point'; }
+
+  function polylineLengthKm(coords) {
+    var R_EARTH = 6371.0088, total = 0;
+    for (var i = 1; i < coords.length; i += 1) {
+      var a = coords[i - 1], b = coords[i];
+      var la1 = a[0] * Math.PI / 180, la2 = b[0] * Math.PI / 180;
+      var dlat = la2 - la1, dlon = (b[1] - a[1]) * Math.PI / 180;
+      var h = Math.sin(dlat / 2) * Math.sin(dlat / 2) + Math.cos(la1) * Math.cos(la2) * Math.sin(dlon / 2) * Math.sin(dlon / 2);
+      total += 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+    return total;
+  }
+
+  function polygonAreaM2(coords) {
+    if (!coords || coords.length < 3) return 0;
+    var lat0 = 0, lon0 = 0, i;
+    for (i = 0; i < coords.length; i += 1) { lat0 += coords[i][0]; lon0 += coords[i][1]; }
+    lat0 /= coords.length; lon0 /= coords.length;
+    var kx = Math.cos(lat0 * Math.PI / 180);
+    var MY = 110540, MX = 111320, pts = [], a2 = 0;
+    for (i = 0; i < coords.length; i += 1) pts.push([(coords[i][1] - lon0) * kx * MX, (coords[i][0] - lat0) * MY]);
+    for (i = 0; i < pts.length; i += 1) {
+      var p = pts[i], q = pts[(i + 1) % pts.length];
+      a2 += p[0] * q[1] - q[0] * p[1];
+    }
+    return Math.abs(a2) / 2;
+  }
+
+  function geometryAnchor(g, coords) {
+    if (g === 'point') return { lat: round6(coords[0][0]), lon: round6(coords[0][1]) };
+    var lat0 = 0, lon0 = 0, i;
+    for (i = 0; i < coords.length; i += 1) { lat0 += coords[i][0]; lon0 += coords[i][1]; }
+    lat0 /= coords.length; lon0 /= coords.length;
+    var kx = Math.cos(lat0 * Math.PI / 180);
+    if (g === 'line') {
+      var total = 0, segs = [];
+      for (i = 1; i < coords.length; i += 1) {
+        var d = Math.hypot((coords[i][1] - coords[i - 1][1]) * kx, coords[i][0] - coords[i - 1][0]);
+        segs.push(d); total += d;
+      }
+      var half = total / 2, acc = 0;
+      for (i = 0; i < segs.length; i += 1) {
+        if (segs[i] > 0 && acc + segs[i] >= half) {
+          var t = (half - acc) / segs[i];
+          return { lat: round6(coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t),
+            lon: round6(coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t) };
+        }
+        acc += segs[i];
+      }
+      return { lat: round6(coords[0][0]), lon: round6(coords[0][1]) };
+    }
+    var pts = [], a2 = 0, cx = 0, cy = 0;
+    for (i = 0; i < coords.length; i += 1) pts.push([(coords[i][1] - lon0) * kx, coords[i][0] - lat0]);
+    for (i = 0; i < pts.length; i += 1) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      var cross = a[0] * b[1] - b[0] * a[1];
+      a2 += cross; cx += (a[0] + b[0]) * cross; cy += (a[1] + b[1]) * cross;
+    }
+    if (Math.abs(a2) < 1e-18) return { lat: round6(lat0), lon: round6(lon0) };
+    return { lat: round6(lat0 + cy / (3 * a2)), lon: round6(lon0 + (cx / (3 * a2)) / kx) };
+  }
+
+  function makeDraftGeometry(g, coords) {
+    var cs = coords.map(function (c) { return [round6(c[0]), round6(c[1])]; });
+    var a = geometryAnchor(g, cs);
+    return { geometry_type: g, coords: cs, lat: a.lat, lon: a.lon };
+  }
+
+  function fmtDistance(km) {
+    if (km === null || km === undefined || !isFinite(km)) return '—';
+    if (km < 1) return Math.round(km * 1000) + ' m';
+    return km.toFixed(2) + ' km';
+  }
+
+  function fmtArea(m2) {
+    if (!isFinite(m2)) return '—';
+    if (m2 < 10000) return Math.round(m2) + ' m²';
+    return (m2 / 10000).toFixed(2) + ' ha';
+  }
+
+  function geometrySummary(g, coords) {
+    g = g || 'point';
+    coords = coords || [];
+    if (g === 'point') return 'Point';
+    if (g === 'line') return 'Line · ' + coords.length + ' points · ' + fmtDistance(polylineLengthKm(coords));
+    return 'Area · ' + coords.length + ' points · ' + fmtArea(polygonAreaM2(coords));
+  }
+
+  function pinGeometrySummary(pin) {
+    return geometrySummary(geometryTypeOf(pin), pinCoords(pin));
+  }
+
+  function populateManualPinTypes() {
+    var sel = el('manualPinType');
+    if (!sel) return;
+    var types = state.infraTypes || [];
+    if (!types.length) return;
+    var cur = sel.value;
+    sel.innerHTML = types.map(function (t) {
+      return '<option value="' + R.esc(t.key) + '">' + R.esc(t.label || t.short || t.key) + '</option>';
+    }).join('');
+    if (cur && typeMeta(cur)) sel.value = cur;
+    else if (el('iInfra') && typeMeta(el('iInfra').value)) sel.value = el('iInfra').value;
+    else sel.value = types[0].key;
+  }
+
+  function manualPinIcon(pin, opts) {
+    opts = opts || {};
+    var color = pinColor(pin);
+    var cls = 'manual-pin-icon' + (opts.selected ? ' is-selected' : '') + (opts.draft ? ' is-draft' : '');
+    return L.divIcon({
+      className: 'manual-pin-div-icon',
+      html: '<span class="' + cls + '" style="--pin-color:' + R.esc(color) + '">' +
+        '<svg viewBox="0 0 30 40" width="30" height="40" aria-hidden="true" focusable="false">' +
+        '<path class="manual-pin-body" d="M15 1.6C7.7 1.6 1.8 7.5 1.8 14.8c0 9.2 10.1 20.3 12.3 22.7a1.2 1.2 0 0 0 1.8 0c2.2-2.4 12.3-13.5 12.3-22.7C28.2 7.5 22.3 1.6 15 1.6Z"/>' +
+        '<circle class="manual-pin-core" cx="15" cy="14.8" r="6.2" style="fill:' + R.esc(color) + '"/>' +
+        '</svg></span>',
+      iconSize: [30, 40], iconAnchor: [15, 38], popupAnchor: [0, -34], tooltipAnchor: [0, -28]
+    });
+  }
+
+  function vertexIcon(color, opts) {
+    opts = opts || {};
+    return L.divIcon({
+      className: 'manual-vertex-div-icon' + (opts.draggable ? ' is-draggable' : ''),
+      html: '<span class="manual-vertex' + (opts.draft ? ' is-draft' : '') + '" style="--pin-color:' + R.esc(color) + '"></span>',
+      iconSize: [16, 16], iconAnchor: [8, 8]
+    });
+  }
+
+  function manualHandleIcon(pin, opts) {
+    opts = opts || {};
+    return L.divIcon({
+      className: 'manual-handle-div-icon',
+      html: '<span class="manual-shape-handle' + (opts.selected ? ' is-selected' : '') + '" style="--pin-color:' + R.esc(pinColor(pin)) + '"></span>',
+      iconSize: [18, 18], iconAnchor: [9, 9]
+    });
+  }
+
+  function manualPinPopupHtml(pin) {
+    var g = geometryTypeOf(pin);
+    var gWord = geometryWord(g);
+    var confirm = state.confirmDeleteId === pin.id;
+    return '<div class="research-popup infra-popup manual-pin-popup" data-manual-popup="' + R.esc(pin.id) + '" data-manual-geometry="' + R.esc(g) + '">' +
+      '<div class="infra-popup-kicker"><span class="manual-pin-kicker-dot" style="background:' + R.esc(pinColor(pin)) + '"></span>' +
+      R.esc(pin.type_short || pin.type_label || R.titleCase(pin.type)) + ' <span class="muted">· manual ' + R.esc(gWord) + '</span></div>' +
+      '<div class="infra-popup-title">' + R.esc(pin.name) + '</div>' +
+      '<p class="infra-popup-note manual-pin-popup-warn"><strong>Not OSM data.</strong> User-added ' + R.esc(gWord) +
+      ' stored separately; excluded from OSM counts, charts and distance statistics.</p>' +
+      (pin.notes ? '<p class="manual-pin-notes">' + R.esc(pin.notes) + '</p>' : '') +
+      R.popupRow('Type', R.esc(pin.type_label || R.titleCase(pin.type))) +
+      R.popupRow('Geometry', R.esc(pinGeometrySummary(pin))) +
+      R.popupRow('Location', fmtLatLon(pin.lat, pin.lon) + (g === 'point' ? '' : ' <span class="muted">(shape anchor)</span>')) +
+      R.popupRow('Position', pin.inside_corridor === false ? 'Outside OSM snapshot corridor' : 'Inside OSM snapshot corridor') +
+      R.popupRow('Added', R.fmtDate(pin.created_at)) +
+      (pin.updated_at && pin.updated_at !== pin.created_at ? R.popupRow('Last edited', R.fmtDate(pin.updated_at)) : '') +
+      '<div class="manual-pin-popup-actions">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-manual-action="edit" data-pin-id="' + R.esc(pin.id) + '">Edit</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-manual-action="move" data-pin-id="' + R.esc(pin.id) + '">Move on map</button>' +
+      '<button type="button" class="btn btn-danger btn-sm" data-manual-action="delete" data-pin-id="' + R.esc(pin.id) + '">' +
+      (confirm ? 'Confirm delete' : 'Delete') + '</button>' +
+      '</div>' +
+      '<p class="infra-popup-foot">' + (g === 'point' ? 'Drag the pin to reposition it, or use Move on map.'
+        : 'Drag the type-coloured handle to move the whole shape, or use Move on map.') +
+      ' Manual pins never change OSM counts or statistics.</p></div>';
+  }
+
+  function bindMapEvents(reg) {
+    if (!reg || state.mapClickBound) return;
+    state.mapClickBound = true;
+    reg.map.on('click', onMapClick);
+    reg.map.on('dblclick', onMapDblClick);
+    reg.map.on('mousemove', onMapMove);
+    reg.map.on('overlayadd', function () { restackVectorOrder(reg); });
+  }
+
+  function ensureManualMapBinding() {
+    var reg = R.getMap('infraMap');
+    if (!reg) return null;
+    bindMapEvents(reg);
+    return reg;
+  }
+
+  function removeManualLayers(reg) {
+    [state.manualShapeGroup, state.manualMarkerGroup, state.placingGroup, state.draftGroup].forEach(function (g) {
+      if (g && reg && reg.map.hasLayer(g)) reg.map.removeLayer(g);
+    });
+    state.manualShapeGroup = null;
+    state.manualMarkerGroup = null;
+    state.placingGroup = null;
+    state.draftGroup = null;
+    state.manualMarkers = {};
+    state.draftMarker = null;
+    state.rubberLine = null;
+  }
+
+  function manualFeatureLayers(group, geom, coords, color, opts) {
+    opts = opts || {};
+    var renderer = vectorRenderer();
+    var latlngs = (coords || []).map(function (c) { return [Number(c[0]), Number(c[1])]; });
+    if (geom !== 'polygon' && geom !== 'line') return [];
+    if (latlngs.length < 2 || (geom === 'polygon' && latlngs.length < 3)) return [];
+    var made = [];
+    if (geom === 'polygon') {
+      made.push(L.polygon(latlngs, {
+        renderer: renderer, color: '#ffffff', weight: opts.casingWeight || 6.8, opacity: .82,
+        fill: false, interactive: false
+      }).addTo(group));
+      made.push(L.polygon(latlngs, {
+        renderer: renderer, color: color, weight: opts.weight || 3.2, opacity: .96, fillColor: color,
+        fillOpacity: opts.fillOpacity != null ? opts.fillOpacity : .30,
+        dashArray: opts.dashArray === undefined ? '9 6' : opts.dashArray,
+        interactive: !!opts.interactive
+      }).addTo(group));
+    } else {
+      made.push(L.polyline(latlngs, {
+        renderer: renderer, color: '#ffffff', weight: opts.casingWeight || 6.8, opacity: .82, interactive: false
+      }).addTo(group));
+      made.push(L.polyline(latlngs, {
+        renderer: renderer, color: color, weight: opts.weight || 3.6, opacity: .96,
+        dashArray: opts.dashArray === undefined ? '9 6' : opts.dashArray,
+        interactive: !!opts.interactive
+      }).addTo(group));
+    }
+    return made;
+  }
+
+  function closeManualPopup(reg) {
+    // Close an open manual-pin popup before its layer is rebuilt, so popup
+    // action buttons never linger with stale state.
+    var pop = reg && reg.map && reg.map._popup;
+    if (!pop || typeof pop.isOpen !== 'function' || !pop.isOpen()) return;
+    var node = typeof pop.getElement === 'function' ? pop.getElement() : null;
+    if (node && node.querySelector && node.querySelector('.manual-pin-popup')) reg.map.closePopup(pop);
+  }
+
+  function placingPreviewColor(placing) {
+    var key = '';
+    if (placing && placing.stash && placing.stash.values && placing.stash.values.type) key = placing.stash.values.type;
+    if (!key) {
+      var typeSel = el('manualPinType');
+      key = (typeSel && typeSel.value) || (el('iInfra') ? el('iInfra').value : '');
+    }
+    var meta = typeMeta(key);
+    return (meta && meta.color) || '#e2542c';
+  }
+
+  function renderPlacingOverlay(reg) {
+    if (!reg) reg = ensureManualMapBinding();
+    if (!reg || !state.placingGroup) return;
+    var group = state.placingGroup;
+    group.clearLayers();
+    state.rubberLine = null;
+    var placing = state.placing;
+    if (!placing || placing.geometry_type === 'point' || placing.mode === 'move') { restackVectorOrder(reg); return; }
+    var color = placingPreviewColor(placing);
+    var pts = (placing.vertices || []).map(function (v) { return [v.lat, v.lon]; });
+    var geom = placing.geometry_type;
+    if (pts.length >= 2) {
+      manualFeatureLayers(group, geom === 'polygon' && pts.length < 3 ? 'line' : geom, pts, color, {
+        interactive: false, weight: 3.0, casingWeight: 6.0, fillOpacity: .22, dashArray: '4 5'
+      });
+    }
+    if (pts.length >= 1) {
+      var last = pts[pts.length - 1];
+      state.rubberLine = L.polyline([last, last], {
+        renderer: vectorRenderer(), color: color, weight: 2.2, opacity: .75,
+        dashArray: '3 5', interactive: false
+      }).addTo(group);
+      if (placing.cursor && (Math.abs(placing.cursor.lat - last[0]) > 1e-7 || Math.abs(placing.cursor.lon - last[1]) > 1e-7)) {
+        state.rubberLine.setLatLngs([last, [placing.cursor.lat, placing.cursor.lon]]);
+      }
+    }
+    pts.forEach(function (p, i) {
+      group.addLayer(L.marker(p, {
+        pane: 'manualDraftPane', icon: vertexIcon(color, { draft: false }), interactive: false,
+        keyboard: false, zIndexOffset: 1000 + i
+      }));
+    });
+    restackVectorOrder(reg);
+  }
+
+  function draftTypeColor() {
+    var typeSel = el('manualPinType');
+    var meta = typeMeta(typeSel ? typeSel.value : '');
+    return (meta && meta.color) || '#e2542c';
+  }
+
+  function renderDraftOverlay(reg) {
+    if (!reg) reg = ensureManualMapBinding();
+    if (!reg || !state.draftGroup) return;
+    var group = state.draftGroup;
+    group.clearLayers();
+    state.draftMarker = null;
+    if (state.placing || !state.draft) { restackVectorOrder(reg); return; }
+    var d = state.draft;
+    var color = draftTypeColor();
+    var geom = d.geometry_type || 'point';
+    if (geom === 'point') {
+      var marker = L.marker([d.lat, d.lon], {
+        pane: 'manualDraftPane', icon: manualPinIcon({ type_color: color }, { draft: true }),
+        draggable: !state.manualSaving, keyboard: false, zIndexOffset: 1200
+      });
+      marker.bindTooltip(R.esc('New manual pin — drag to adjust, then save'), {
+        direction: 'top', offset: [0, -30], permanent: true, className: 'manual-pin-draft-tip'
+      });
+      marker.on('dragend', function (ev) {
+        var ll = ev.target.getLatLng();
+        state.draft = makeDraftGeometry('point', [[ll.lat, ll.lng]]);
+        updateManualCoordsText();
+        updateManualGeometryInfo();
+      });
+      state.draftMarker = marker;
+      group.addLayer(marker);
+      marker.openTooltip();
+    } else {
+      manualFeatureLayers(group, geom, d.coords, color, {
+        interactive: false, weight: 3.4, casingWeight: 6.8, fillOpacity: .30, dashArray: '9 6'
+      });
+      d.coords.forEach(function (c, i) {
+        var vm = L.marker([c[0], c[1]], {
+          pane: 'manualDraftPane', icon: vertexIcon(color, { draft: true, draggable: true }),
+          draggable: !state.manualSaving, keyboard: true, zIndexOffset: 1300 + i,
+          title: 'Drag point ' + (i + 1) + ' to adjust the ' + geometryWord(geom)
+        });
+        vm.bindTooltip(R.esc('Drag point ' + (i + 1)), { direction: 'top', offset: [0, -10] });
+        vm.on('drag', function (ev) {
+          var ll = ev.target.getLatLng();
+          var preview = d.coords.map(function (p) { return [p[0], p[1]]; });
+          preview[i] = [ll.lat, ll.lng];
+          group.eachLayer(function (layer) {
+            if (layer instanceof L.Polygon || layer instanceof L.Polyline) layer.setLatLngs(preview);
+          });
+        });
+        vm.on('dragend', function (ev) {
+          var ll = ev.target.getLatLng();
+          var next = d.coords.map(function (p) { return [p[0], p[1]]; });
+          next[i] = [round6(ll.lat), round6(ll.lng)];
+          state.draft = makeDraftGeometry(geom, next);
+          updateManualCoordsText();
+          updateManualGeometryInfo();
+          renderDraftOverlay(reg);
+        });
+        group.addLayer(vm);
+      });
+    }
+    restackVectorOrder(reg);
+  }
+
+  function renderManualPinsOnMap() {
+    var reg = ensureManualMapBinding();
+    if (!reg) return;
+    ensureMapPanes(reg.map);
+    closeManualPopup(reg);
+    removeManualLayers(reg);
+    state.manualShapeGroup = L.featureGroup();
+    state.manualMarkerGroup = L.featureGroup();
+    state.placingGroup = L.featureGroup();
+    state.draftGroup = L.featureGroup();
+    var pins = state.manualPins || [];
+
+    pins.forEach(function (pin) {
+      if (state.placing && state.placing.mode === 'redraw' && state.placing.pinId === pin.id) return;
+      if (state.formMode === 'edit' && state.draft && state.editingId === pin.id) return;
+      var g = geometryTypeOf(pin);
+      var selected = state.editingId === pin.id;
+      var meta = typeMeta(pin.type) || {};
+      if (g === 'line' || g === 'polygon') {
+        var layers = manualFeatureLayers(state.manualShapeGroup, g, pinCoords(pin), pinColor(pin), {
+          interactive: !state.placing, weight: selected ? 4.0 : 3.4
+        });
+        if (!layers.length) return;
+        var body = layers[layers.length - 1];
+        var label = R.esc((pin.type_short || meta.short || 'Manual feature') + ': ' + pin.name + ' · manual ' + geometryWord(g) + ' · not in OSM counts');
+        body.bindTooltip(label, { direction: 'top', sticky: true });
+        body.bindPopup(function () { return manualPinPopupHtml(pin); }, { maxWidth: 330, minWidth: 250, autoPanPadding: [26, 26] });
+        state.manualMarkers[pin.id] = body;
+        var origin = pinCoords(pin);
+        var handle = L.marker([pin.lat, pin.lon], {
+          pane: 'manualPinPane', icon: manualHandleIcon(pin, { selected: selected }),
+          draggable: !state.placing && !state.manualSaving, interactive: !state.placing, keyboard: true,
+          title: pin.name + ' — drag to move this manual ' + geometryWord(g),
+          zIndexOffset: selected ? 800 : 200
+        });
+        handle.bindTooltip(R.esc('Drag to move · click for details'), { direction: 'top', offset: [0, -12] });
+        handle.on('click', function () { openManualPinPopup(pin.id); });
+        handle.on('dragstart', function () { handle.closePopup(); if (reg.map._popup) reg.map.closePopup(); });
+        handle.on('drag', function (ev) {
+          var ll = ev.target.getLatLng();
+          var dlat = ll.lat - pin.lat, dlon = ll.lng - pin.lon;
+          var moved = origin.map(function (c) { return [c[0] + dlat, c[1] + dlon]; });
+          layers.forEach(function (layer) { layer.setLatLngs(moved); });
+        });
+        handle.on('dragend', function (ev) {
+          if (state.placing) { renderManualPinsOnMap(); return; }
+          var ll = ev.target.getLatLng();
+          moveManualPin(pin.id, ll.lat, ll.lng, { fromDrag: true });
+        });
+        state.manualMarkerGroup.addLayer(handle);
+        return;
+      }
+      var marker = L.marker([pin.lat, pin.lon], {
+        pane: 'manualPinPane',
+        icon: manualPinIcon(pin, { selected: selected }),
+        draggable: !state.placing && !state.manualSaving,
+        interactive: !state.placing,
+        keyboard: true,
+        title: pin.name + ' — manual pin (not in OSM counts)',
+        riseOnHover: true,
+        zIndexOffset: selected ? 600 : 0
+      });
+      marker.bindPopup(function () { return manualPinPopupHtml(pin); }, {
+        maxWidth: 330, minWidth: 250, autoPanPadding: [26, 26]
+      });
+      marker.bindTooltip(R.esc('Manual pin: ' + pin.name), { direction: 'top', offset: [0, -30] });
+      marker.on('dragstart', function () { marker.closePopup(); });
+      marker.on('dragend', function (ev) {
+        if (state.placing) { renderManualPinsOnMap(); return; }
+        var ll = ev.target.getLatLng();
+        moveManualPin(pin.id, ll.lat, ll.lng, { fromDrag: true });
+      });
+      state.manualMarkers[pin.id] = marker;
+      state.manualMarkerGroup.addLayer(marker);
+    });
+
+    if (state.manualShow) {
+      if (state.manualShapeGroup.getLayers().length) state.manualShapeGroup.addTo(reg.map);
+      if (state.manualMarkerGroup.getLayers().length) state.manualMarkerGroup.addTo(reg.map);
+    }
+    state.placingGroup.addTo(reg.map);
+    state.draftGroup.addTo(reg.map);
+    renderPlacingOverlay(reg);
+    renderDraftOverlay(reg);
+    restackVectorOrder(reg);
+  }
+
+  function setManualStatus(message, kind) {
+    var box = el('manualPinStatus');
+    if (!box) return;
+    if (!message) {
+      box.hidden = true;
+      box.textContent = '';
+      box.className = 'manual-pin-status';
+      return;
+    }
+    box.textContent = message;
+    box.className = 'manual-pin-status' + (kind ? ' is-' + kind : '');
+    box.hidden = false;
+  }
+
+  function addButtonLabel() {
+    if (state.placing) {
+      if (state.placing.mode === 'move' || (state.placing.mode === 'new' && state.placing.geometry_type === 'point')) return 'Cancel placing';
+      return 'Cancel drawing';
+    }
+    if (state.drawGeom === 'line') return '＋ Draw line on map';
+    if (state.drawGeom === 'polygon') return '＋ Draw area on map';
+    return '＋ Drop a pin on map';
+  }
+
+  function renderManualList() {
+    var wrap = el('manualPinList');
+    if (!wrap) return;
+    if (!state.manualLoaded) {
+      wrap.innerHTML = '<p class="manual-pin-empty">Loading manual pins…</p>';
+      return;
+    }
+    if (state.manualError) {
+      wrap.innerHTML = '<p class="manual-pin-empty">Manual pins are unavailable: ' + R.esc(state.manualError) + '</p>';
+      return;
+    }
+    var pins = state.manualPins || [];
+    if (!pins.length) {
+      wrap.innerHTML = '<p class="manual-pin-empty">No manual pins yet. Pick Point, Line or Area above and click <strong>' +
+        R.esc(addButtonLabel()) + '</strong> to add missing infrastructure that OSM does not map.</p>';
+      return;
+    }
+    var items = pins.map(function (pin) {
+      var confirm = state.confirmDeleteId === pin.id;
+      var g = geometryTypeOf(pin);
+      var geomText = g === 'point' ? 'Point' : (g === 'line' ? 'Line' : 'Area') + ' · ' + pinCoords(pin).length + ' pts';
+      var sub = (pin.type_short || pin.type_label || R.titleCase(pin.type)) + ' · ' + geomText + ' · ' +
+        fmtLatLon(pin.lat, pin.lon) + (pin.inside_corridor === false ? ' · outside OSM corridor' : '');
+      return '<li class="manual-pin-item" data-pin-id="' + R.esc(pin.id) + '" data-pin-geometry="' + R.esc(g) + '">' +
+        '<button type="button" class="manual-pin-item-main" data-manual-action="focus" data-pin-id="' + R.esc(pin.id) + '" title="Show on map and open details">' +
+        '<span class="manual-pin-dot is-' + R.esc(g) + '" style="--pin-color:' + R.esc(pinColor(pin)) + '"></span>' +
+        '<span class="manual-pin-item-copy"><strong>' + R.esc(pin.name) + '</strong><small>' + R.esc(sub) + '</small></span></button>' +
+        '<span class="manual-pin-item-actions">' +
+        '<button type="button" class="manual-pin-mini" data-manual-action="edit" data-pin-id="' + R.esc(pin.id) + '">Edit</button>' +
+        '<button type="button" class="manual-pin-mini" data-manual-action="move" data-pin-id="' + R.esc(pin.id) + '">Move</button>' +
+        '<button type="button" class="manual-pin-mini is-danger' + (confirm ? ' is-confirm' : '') + '" data-manual-action="delete" data-pin-id="' + R.esc(pin.id) + '">' +
+        (confirm ? 'Confirm delete' : 'Delete') + '</button>' +
+        '</span></li>';
+    }).join('');
+    wrap.innerHTML = '<div class="manual-pin-list-head"><span class="eyebrow">Saved manual pins</span>' +
+      '<span class="muted small">' + R.fmtNum(pins.length) + ' pin' + (pins.length === 1 ? '' : 's') +
+      ' · excluded from all OSM counts and statistics</span></div>' +
+      '<ul class="manual-pin-items">' + items + '</ul>';
+  }
+
+  function renderManualPanel() {
+    // Do not create the Leaflet map here: the panel renders before the
+    // payload arrives and the map container is hidden until data loads.
+    var mapEl = el('infraMap');
+    var reg = mapEl && mapEl.classList.contains('leaflet-container') ? R.getMap('infraMap') : null;
+    var addBtn = el('manualPinAdd');
+    var showBox = el('manualPinShow');
+    var geomSel = el('manualPinGeom');
+    if (showBox) showBox.checked = !!state.manualShow;
+    var blocked = !!state.manualError || !reg || !(state.infraTypes || []).length;
+    if (geomSel) {
+      geomSel.disabled = blocked || !!state.placing;
+      if (geomSel.value !== state.drawGeom) geomSel.value = state.drawGeom;
+    }
+    if (addBtn) {
+      addBtn.disabled = blocked;
+      addBtn.textContent = addButtonLabel();
+      addBtn.setAttribute('aria-pressed', state.placing ? 'true' : 'false');
+      addBtn.title = state.manualError ? 'Manual pin store unavailable' : (!reg ? 'Map unavailable' : '');
+    }
+    var mode = el('manualPinMode');
+    var modeText = el('manualPinModeText');
+    var undoBtn = el('manualPinUndoPoint');
+    var finishBtn = el('manualPinFinishDraw');
+    if (mode) mode.hidden = !state.placing;
+    var isDraw = !!(state.placing && state.placing.mode !== 'move' && state.placing.geometry_type !== 'point');
+    if (undoBtn) undoBtn.hidden = !isDraw;
+    if (finishBtn) finishBtn.hidden = !isDraw;
+    if (isDraw) {
+      var g = state.placing.geometry_type;
+      var n = (state.placing.vertices || []).length;
+      var min = g === 'polygon' ? 3 : 2;
+      if (undoBtn) undoBtn.disabled = n === 0;
+      if (finishBtn) {
+        finishBtn.disabled = n < min;
+        finishBtn.textContent = g === 'polygon' ? 'Finish area' : 'Finish line';
+      }
+    }
+    if (state.placing && modeText) {
+      if (state.placing.mode === 'move') {
+        var p = findPin(state.placing.pinId);
+        modeText.textContent = 'Click the map to move "' + (p ? p.name : 'pin') + '". You can also drag ' +
+          (geometryTypeOf(p) === 'point' ? 'pins directly' : 'the shape handle') + '. Esc cancels.';
+      } else if (isDraw) {
+        var gg = state.placing.geometry_type;
+        var nn = (state.placing.vertices || []).length;
+        var finishLabel = gg === 'polygon' ? 'Finish area' : 'Finish line';
+        modeText.textContent = (state.placing.mode === 'redraw' ? 'Redrawing: click' : 'Click') +
+          ' the map to add points ' + (gg === 'polygon' ? 'around the boundary' : 'along the line') +
+          ' (' + nn + ' added). Double-click the last point, press Enter or click ' + finishLabel + '. Esc cancels.';
+      } else if (state.placing.mode === 'redraw') {
+        modeText.textContent = 'Click the map to place the point again. Esc cancels.';
+      } else {
+        modeText.textContent = 'Click the map where the missing infrastructure is located. Esc cancels.';
+      }
+    }
+    var mapEl2 = el('infraMap');
+    if (mapEl2) mapEl2.classList.toggle('is-placing-pin', !!state.placing);
+    renderManualList();
+  }
+
+  function currentFormGeometry() {
+    if (state.formMode === 'edit' && state.editingId) {
+      var pin = findPin(state.editingId);
+      if (pin) {
+        if (state.draft) {
+          return { geometry_type: state.draft.geometry_type, coords: state.draft.coords,
+            lat: state.draft.lat, lon: state.draft.lon, redrawn: !!state.draftRedrawn };
+        }
+        return { geometry_type: geometryTypeOf(pin), coords: pinCoords(pin), lat: pin.lat, lon: pin.lon, redrawn: false };
+      }
+    }
+    if (state.draft) {
+      return { geometry_type: state.draft.geometry_type, coords: state.draft.coords,
+        lat: state.draft.lat, lon: state.draft.lon, redrawn: !!state.draftRedrawn };
+    }
+    return null;
+  }
+
+  function updateManualCoordsText() {
+    var box = el('manualPinCoords');
+    if (!box) return;
+    var c = currentFormGeometry();
+    if (!c) { box.textContent = ''; return; }
+    var inside = c.lat >= 22.25 && c.lat <= 23.76 && c.lon >= 90.36 && c.lon <= 92.03;
+    box.innerHTML = 'Location: <strong>' + fmtLatLon(c.lat, c.lon) + '</strong>' +
+      (c.geometry_type === 'point' ? '' : ' <span class="muted">(shape anchor)</span>') + ' · ' +
+      (inside ? 'inside the OSM snapshot corridor' : 'outside the OSM snapshot corridor (still saved as a manual pin; never used in statistics)');
+  }
+
+  function updateManualGeometryInfo() {
+    var info = el('manualPinGeomInfo');
+    if (!info) return;
+    var c = currentFormGeometry();
+    var redrawBtn = el('manualPinRedraw');
+    if (!c) { info.textContent = ''; if (redrawBtn) redrawBtn.hidden = true; return; }
+    var g = c.geometry_type || 'point';
+    info.innerHTML = '<span class="manual-pin-geom-swatch is-' + R.esc(g) + '" style="--pin-color:' + R.esc(draftTypeColor()) + '"></span>' +
+      '<span><strong>Geometry:</strong> ' + R.esc(geometrySummary(g, c.coords)) +
+      (c.redrawn ? ' <em>· redrawn — press ' + (state.formMode === 'edit' ? 'Update pin' : 'Save pin') + ' to keep</em>' : '') + '</span>';
+    if (redrawBtn) {
+      redrawBtn.hidden = false;
+      redrawBtn.textContent = g === 'point' ? 'Re-place point' : (g === 'line' ? 'Redraw line' : 'Redraw area');
+    }
+  }
+
+  function openManualForm(mode, pin, opts) {
+    var form = el('manualPinForm');
+    if (!form) return;
+    opts = opts || {};
+    state.formMode = mode;
+    state.editingId = mode === 'edit' && pin ? pin.id : null;
+    state.draftRedrawn = !!opts.redrawn;
+    state.confirmDeleteId = null;
+    state.placing = null;
+    var reg = ensureManualMapBinding();
+    if (reg && reg.map.doubleClickZoom) reg.map.doubleClickZoom.enable();
+    if (el('manualPinId')) el('manualPinId').value = state.editingId || '';
+    populateManualPinTypes();
+    var typeSel = el('manualPinType');
+    var vals = opts.values || null;
+    if (mode === 'edit' && pin) {
+      if (typeSel) typeSel.value = (vals && vals.type) || pin.type;
+      if (el('manualPinName')) el('manualPinName').value = vals ? vals.name : (pin.name || '');
+      if (el('manualPinNotes')) el('manualPinNotes').value = vals ? vals.notes : (pin.notes || '');
+    } else {
+      var curSel = (vals && vals.type) || (el('iInfra') ? el('iInfra').value : '');
+      if (typeSel) typeSel.value = typeMeta(curSel) ? curSel : ((state.infraTypes[0] || {}).key || '');
+      if (el('manualPinName')) el('manualPinName').value = vals ? vals.name : '';
+      if (el('manualPinNotes')) el('manualPinNotes').value = vals ? vals.notes : '';
+    }
+    if (el('manualPinSave')) {
+      el('manualPinSave').disabled = false;
+      el('manualPinSave').textContent = mode === 'edit' ? 'Update pin' : 'Save pin';
+    }
+    var msg = el('manualPinFormMsg');
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    if (el('manualPinName')) el('manualPinName').classList.remove('is-invalid');
+    form.hidden = false;
+    updateManualCoordsText();
+    updateManualGeometryInfo();
+    renderManualPinsOnMap();
+    renderManualPanel();
+    if (form.scrollIntoView) { try { form.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) { /* ignore */ } }
+    if (el('manualPinName')) {
+      try { el('manualPinName').focus({ preventScroll: true }); } catch (e) { el('manualPinName').focus(); }
+    }
+  }
+
+  function closeManualForm() {
+    var form = el('manualPinForm');
+    var reg = ensureManualMapBinding();
+    if (reg && reg.map.doubleClickZoom) reg.map.doubleClickZoom.enable();
+    state.formMode = null;
+    state.editingId = null;
+    state.draft = null;
+    state.draftRedrawn = false;
+    state.placing = null;
+    state.manualSaving = false;
+    if (form) form.hidden = true;
+    if (el('manualPinSave')) { el('manualPinSave').disabled = false; el('manualPinSave').textContent = 'Save pin'; }
+    var msg = el('manualPinFormMsg');
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    if (el('manualPinName')) el('manualPinName').classList.remove('is-invalid');
+    renderManualPinsOnMap();
+    renderManualPanel();
+  }
+
+  function readFormValues() {
+    return {
+      type: el('manualPinType') ? el('manualPinType').value : '',
+      name: el('manualPinName') ? el('manualPinName').value : '',
+      notes: el('manualPinNotes') ? el('manualPinNotes').value : ''
+    };
+  }
+
+  function beginPlacing(mode, pinId, opts) {
+    if (state.manualSaving) return;
+    if (state.manualError) { setManualStatus('Manual pins are unavailable: ' + state.manualError, 'error'); return; }
+    var reg = ensureManualMapBinding();
+    if (!reg) { setManualStatus('The map is unavailable, so a pin cannot be placed.', 'error'); return; }
+    opts = opts || {};
+    var geom = opts.geometry_type || state.drawGeom || 'point';
+    state.placing = {
+      mode: mode || 'new', pinId: pinId || null, geometry_type: geom,
+      vertices: [], cursor: null, lastClick: null, stash: opts.stash || null
+    };
+    state.draft = null;
+    state.formMode = null;
+    state.editingId = null;
+    state.confirmDeleteId = null;
+    var form = el('manualPinForm');
+    if (form) form.hidden = true;
+    var msg = el('manualPinFormMsg');
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    if (el('manualPinName')) el('manualPinName').classList.remove('is-invalid');
+    if (!state.manualShow) {
+      state.manualShow = true;
+      if (el('manualPinShow')) el('manualPinShow').checked = true;
+    }
+    reg.map.closePopup();
+    if (geom !== 'point' && reg.map.doubleClickZoom) reg.map.doubleClickZoom.disable();
+    renderManualPinsOnMap();
+    renderManualPanel();
+    setManualStatus('', '');
+    var mapEl = el('infraMap');
+    if (mapEl && mapEl.scrollIntoView) { try { mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ } }
+  }
+
+  function endPlacingRestore(placing) {
+    var reg = ensureManualMapBinding();
+    if (reg && reg.map.doubleClickZoom) reg.map.doubleClickZoom.enable();
+    state.placing = null;
+    if (placing && placing.stash) {
+      state.draft = placing.stash.draft || null;
+      state.draftRedrawn = !!placing.stash.draftRedrawn;
+      var pin = placing.stash.pinId ? findPin(placing.stash.pinId) : null;
+      openManualForm(placing.stash.formMode, pin, { values: placing.stash.values, redrawn: !!placing.stash.draftRedrawn });
+    } else {
+      renderManualPinsOnMap();
+      renderManualPanel();
+    }
+  }
+
+  function cancelPlacing() {
+    if (!state.placing) return;
+    endPlacingRestore(state.placing);
+  }
+
+  function completeDrawing(draft) {
+    var placing = state.placing;
+    var reg = ensureManualMapBinding();
+    if (reg && reg.map.doubleClickZoom) reg.map.doubleClickZoom.enable();
+    state.placing = null;
+    state.draft = draft;
+    if (reg) reg.map.closePopup();
+    if (placing && placing.mode === 'redraw' && placing.stash) {
+      var pin = placing.stash.pinId ? findPin(placing.stash.pinId) : null;
+      openManualForm(placing.stash.formMode, pin, { values: placing.stash.values, redrawn: true });
+    } else {
+      openManualForm('new', null);
+      var word = draft.geometry_type === 'point' ? 'Pin placed at' : (draft.geometry_type === 'line' ? 'Line drawn at' : 'Area drawn at');
+      setManualStatus(word + ' ' + fmtLatLon(draft.lat, draft.lon) + '. Choose a type and enter a name, then save.', 'info');
+    }
+  }
+
+  function finishPlacing() {
+    var placing = state.placing;
+    if (!placing || placing.mode === 'move') return;
+    var geom = placing.geometry_type;
+    if (geom === 'point') return;
+    var coords = (placing.vertices || []).map(function (v) { return [v.lat, v.lon]; });
+    while (coords.length > 1 && coords[coords.length - 1][0] === coords[coords.length - 2][0] &&
+           coords[coords.length - 1][1] === coords[coords.length - 2][1]) coords.pop();
+    var min = geom === 'polygon' ? 3 : 2;
+    if (coords.length < min) {
+      setManualStatus((geom === 'polygon' ? 'Add at least 3 corners to draw an area' : 'Add at least 2 points to draw a line') +
+        ' (' + coords.length + ' added so far).', 'error');
+      return;
+    }
+    if (geom === 'polygon' && polygonAreaM2(coords) < 1) {
+      setManualStatus('The area is too thin — add corners that enclose some space.', 'error');
+      return;
+    }
+    completeDrawing(makeDraftGeometry(geom, coords));
+  }
+
+  function undoPlacingVertex() {
+    var placing = state.placing;
+    if (!placing || placing.geometry_type === 'point' || placing.mode === 'move') return;
+    if (!placing.vertices || !placing.vertices.length) return;
+    placing.vertices.pop();
+    placing.lastClick = null;
+    renderPlacingOverlay();
+    renderManualPanel();
+    setManualStatus('', '');
+  }
+
+  function onMapClick(ev) {
+    var placing = state.placing;
+    if (!placing || state.manualSaving) return;
+    var reg = R.getMap('infraMap');
+    var lat = Number(Number(ev.latlng.lat).toFixed(6));
+    var lon = Number(Number(ev.latlng.lng).toFixed(6));
+    if (placing.mode === 'move') {
+      var pinId = placing.pinId;
+      state.placing = null;
+      if (reg) reg.map.closePopup();
+      renderManualPinsOnMap();
+      renderManualPanel();
+      moveManualPin(pinId, lat, lon, { fromDrag: false, openPopup: true });
+      return;
+    }
+    var geom = placing.geometry_type;
+    if (geom === 'point') {
+      completeDrawing(makeDraftGeometry('point', [[lat, lon]]));
+      return;
+    }
+    var verts = placing.vertices;
+    var last = verts[verts.length - 1];
+    if (last && last.lat === lat && last.lon === lon) return; // ignore exact duplicate click
+    // The second click of a double-click arrives as another map click just
+    // before the dblclick event.  Treat two rapid clicks at the same spot as
+    // "finish drawing" so the double-clicked point is not added twice.
+    var now = Date.now();
+    var lc = placing.lastClick;
+    if (lc && (now - lc.t) < 380) {
+      var a = reg.map.latLngToContainerPoint([lc.lat, lc.lon]);
+      var b = reg.map.latLngToContainerPoint([lat, lon]);
+      if (a.distanceTo(b) <= 10) {
+        placing.lastClick = null;
+        finishPlacing();
+        return;
+      }
+    }
+    placing.lastClick = { t: now, lat: lat, lon: lon };
+    verts.push({ lat: lat, lon: lon });
+    renderPlacingOverlay(reg);
+    renderManualPanel();
+    setManualStatus('', '');
+  }
+
+  function onMapDblClick(ev) {
+    var placing = state.placing;
+    if (!placing || placing.mode === 'move' || placing.geometry_type === 'point') return;
+    if (ev && ev.originalEvent && ev.originalEvent.preventDefault) ev.originalEvent.preventDefault();
+    finishPlacing();
+  }
+
+  function onMapMove(ev) {
+    var placing = state.placing;
+    if (!placing || placing.geometry_type === 'point' || placing.mode === 'move') return;
+    if (!state.rubberLine) return;
+    placing.cursor = { lat: ev.latlng.lat, lon: ev.latlng.lng };
+    var pts = placing.vertices || [];
+    if (!pts.length) return;
+    var last = [pts[pts.length - 1].lat, pts[pts.length - 1].lon];
+    state.rubberLine.setLatLngs([last, [ev.latlng.lat, ev.latlng.lng]]);
+  }
+
+  function beginRedraw() {
+    if (state.manualSaving || !state.formMode) return;
+    var c = currentFormGeometry();
+    if (!c) return;
+    var pinId = state.formMode === 'edit' ? state.editingId : null;
+    var stash = { formMode: state.formMode, pinId: pinId, values: readFormValues(), draft: state.draft,
+      draftRedrawn: !!state.draftRedrawn };
+    beginPlacing('redraw', pinId, { geometry_type: c.geometry_type, stash: stash });
+  }
+
+  function moveManualPin(id, lat, lon, opts) {
+    opts = opts || {};
+    var pin = findPin(id);
+    if (!pin || state.manualSaving) return;
+    var prev = { lat: pin.lat, lon: pin.lon, updated_at: pin.updated_at };
+    pin.lat = Number(Number(lat).toFixed(6));
+    pin.lon = Number(Number(lon).toFixed(6));
+    state.manualSaving = true;
+    state.confirmDeleteId = null;
+    if (!opts.fromDrag) { renderManualPinsOnMap(); renderManualPanel(); }
+    requestJson('/api/research/manual-infrastructure/' + encodeURIComponent(id), 'PATCH', { lat: pin.lat, lon: pin.lon })
+      .then(function (data) {
+        state.manualSaving = false;
+        replacePin(data.pin);
+        renderManualPinsOnMap();
+        renderManualPanel();
+        if (state.formMode === 'edit') { updateManualCoordsText(); updateManualGeometryInfo(); }
+        setManualStatus('Moved manual pin "' + data.pin.name + '".', 'ok');
+        if (opts.openPopup) openManualPinPopup(id);
+      }).catch(function (err) {
+        state.manualSaving = false;
+        pin.lat = prev.lat;
+        pin.lon = prev.lon;
+        pin.updated_at = prev.updated_at;
+        renderManualPinsOnMap();
+        renderManualPanel();
+        if (state.formMode === 'edit') { updateManualCoordsText(); updateManualGeometryInfo(); }
+        setManualStatus('Could not move manual pin: ' + errMessage(err), 'error');
+      });
+  }
+
+  function onManualSubmit(ev) {
+    ev.preventDefault();
+    if (state.manualSaving) return;
+    var typeSel = el('manualPinType'), nameInput = el('manualPinName'), notesInput = el('manualPinNotes');
+    var msg = el('manualPinFormMsg');
+    var type = typeSel ? typeSel.value : '';
+    var name = nameInput ? String(nameInput.value || '').replace(/\s+/g, ' ').trim() : '';
+    var notes = notesInput ? String(notesInput.value || '').replace(/\s+/g, ' ').trim() : '';
+    function formError(text) {
+      if (msg) { msg.textContent = text; msg.hidden = false; }
+      if (nameInput) { nameInput.classList.add('is-invalid'); nameInput.focus(); }
+    }
+    if (!type || !typeMeta(type)) { formError('Choose an infrastructure type.'); return; }
+    if (!name) { formError('Enter a name for this infrastructure.'); return; }
+    if (name.length > 120) { formError('Name must be 120 characters or fewer.'); return; }
+    if (notes.length > 500) { formError('Notes must be 500 characters or fewer.'); return; }
+    if (nameInput) nameInput.classList.remove('is-invalid');
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    var editing = state.formMode === 'edit' ? findPin(state.editingId) : null;
+    if (!editing && !state.draft) { formError('Place or draw the feature on the map first.'); return; }
+    var geom = editing && !state.draft ? { geometry_type: geometryTypeOf(editing), coords: pinCoords(editing) } : state.draft;
+    var url = '/api/research/manual-infrastructure' + (editing ? '/' + encodeURIComponent(editing.id) : '');
+    var body;
+    if (editing) {
+      body = { type: type, name: name, notes: notes };
+      if (state.draft) { body.geometry_type = geom.geometry_type; body.coords = geom.coords; }
+    } else {
+      body = { type: type, name: name, notes: notes, geometry_type: geom.geometry_type, coords: geom.coords };
+      if (geom.geometry_type === 'point') { body.lat = geom.lat; body.lon = geom.lon; }
+    }
+    state.manualSaving = true;
+    var saveBtn = el('manualPinSave');
+    var saveLabel = saveBtn ? saveBtn.textContent : '';
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = editing ? 'Updating…' : 'Saving…'; }
+    requestJson(url, editing ? 'PATCH' : 'POST', body).then(function (data) {
+      state.manualSaving = false;
+      replacePin(data.pin);
+      var savedName = data.pin.name;
+      state.formMode = null;
+      state.editingId = null;
+      state.draft = null;
+      state.draftRedrawn = false;
+      state.confirmDeleteId = null;
+      var form = el('manualPinForm');
+      if (form) form.hidden = true;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save pin'; }
+      var msgEl = el('manualPinFormMsg');
+      if (msgEl) { msgEl.hidden = true; msgEl.textContent = ''; }
+      renderManualPinsOnMap();
+      renderManualPanel();
+      setManualStatus((editing ? 'Updated manual pin "' : 'Saved manual pin "') + savedName +
+        '". Stored separately — not included in OSM counts or statistics.', 'ok');
+      openManualPinPopup(data.pin.id);
+    }).catch(function (err) {
+      state.manualSaving = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = saveLabel || 'Save pin'; }
+      if (msg) { msg.textContent = errMessage(err); msg.hidden = false; }
+    });
+  }
+
+  function openManualPinPopup(id, pan) {
+    var reg = R.getMap('infraMap');
+    var pin = findPin(id);
+    if (!reg || !pin) return;
+    if (!state.manualShow) {
+      state.manualShow = true;
+      if (el('manualPinShow')) el('manualPinShow').checked = true;
+      renderManualPinsOnMap();
+    }
+    var layer = state.manualMarkers[id];
+    if (!layer) return;
+    var g = geometryTypeOf(pin);
+    if (pan) {
+      if (g === 'point') {
+        var z = Math.max(reg.map.getZoom() || 8, 13);
+        reg.map.setView([pin.lat, pin.lon], z, { animate: false });
+      } else {
+        try { reg.map.fitBounds(pinCoords(pin), { padding: [46, 46], maxZoom: 17, animate: false }); }
+        catch (e) { reg.map.setView([pin.lat, pin.lon], Math.max(reg.map.getZoom() || 8, 14), { animate: false }); }
+      }
+    }
+    if (g === 'point') layer.openPopup();
+    else layer.openPopup(L.latLng(pin.lat, pin.lon));
+  }
+
+  function refreshManualPopup(id) {
+    var layer = state.manualMarkers[id];
+    if (layer && layer.isPopupOpen()) {
+      layer.closePopup();
+      layer.openPopup();
+    }
+  }
+
+  function deleteManualPin(id) {
+    if (state.manualSaving) return;
+    var pin = findPin(id);
+    state.manualSaving = true;
+    requestJson('/api/research/manual-infrastructure/' + encodeURIComponent(id), 'DELETE')
+      .then(function () {
+        state.manualSaving = false;
+        state.confirmDeleteId = null;
+        var layer = state.manualMarkers[id];
+        if (layer && layer.isPopupOpen()) layer.closePopup();
+        state.manualPins = state.manualPins.filter(function (p) { return p.id !== id; });
+        if (state.editingId === id) {
+          state.formMode = null;
+          state.editingId = null;
+          state.draft = null;
+          var form = el('manualPinForm');
+          if (form) form.hidden = true;
+        }
+        if (state.placing && state.placing.pinId === id) state.placing = null;
+        renderManualPinsOnMap();
+        renderManualPanel();
+        setManualStatus('Deleted manual pin "' + (pin ? pin.name : id) + '".', 'ok');
+      }).catch(function (err) {
+        state.manualSaving = false;
+        state.confirmDeleteId = null;
+        renderManualPanel();
+        refreshManualPopup(id);
+        setManualStatus('Could not delete manual pin: ' + errMessage(err), 'error');
+      });
+  }
+
+  function handleManualAction(action, id) {
+    if (action === 'focus') {
+      state.confirmDeleteId = null;
+      renderManualList();
+      openManualPinPopup(id, true);
+      return;
+    }
+    if (action === 'edit') {
+      var pin = findPin(id);
+      if (!pin) return;
+      state.placing = null;
+      state.draft = null;
+      if (!state.manualShow) {
+        state.manualShow = true;
+        if (el('manualPinShow')) el('manualPinShow').checked = true;
+      }
+      openManualForm('edit', pin);
+      return;
+    }
+    if (action === 'move') {
+      beginPlacing('move', id);
+      return;
+    }
+    if (action === 'delete') {
+      if (state.confirmDeleteId !== id) {
+        state.confirmDeleteId = id;
+        renderManualList();
+        refreshManualPopup(id);
+        return;
+      }
+      deleteManualPin(id);
+    }
+  }
+
+  function loadManualPins() {
+    return R.api('/api/research/manual-infrastructure').then(function (data) {
+      state.manualPins = Array.isArray(data && data.pins) ? data.pins : [];
+      state.manualLoaded = true;
+      state.manualError = '';
+      renderManualPanel();
+      if (state.data && state.data.available) renderManualPinsOnMap();
+    }).catch(function (err) {
+      state.manualLoaded = true;
+      state.manualError = errMessage(err);
+      state.manualPins = [];
+      renderManualPanel();
+      if (state.data && state.data.available) renderManualPinsOnMap();
+    });
+  }
+
+  function bindManual() {
+    var addBtn = el('manualPinAdd');
+    if (addBtn) addBtn.addEventListener('click', function () {
+      if (state.placing) { cancelPlacing(); return; }
+      var geomSel = el('manualPinGeom');
+      if (geomSel) state.drawGeom = geomSel.value || 'point';
+      beginPlacing('new', null, { geometry_type: state.drawGeom });
+    });
+    var geomSel = el('manualPinGeom');
+    if (geomSel) geomSel.addEventListener('change', function () {
+      state.drawGeom = geomSel.value || 'point';
+      renderManualPanel();
+    });
+    var cancelPlace = el('manualPinCancelPlace');
+    if (cancelPlace) cancelPlace.addEventListener('click', cancelPlacing);
+    var undoBtn = el('manualPinUndoPoint');
+    if (undoBtn) undoBtn.addEventListener('click', undoPlacingVertex);
+    var finishBtn = el('manualPinFinishDraw');
+    if (finishBtn) finishBtn.addEventListener('click', finishPlacing);
+    var redrawBtn = el('manualPinRedraw');
+    if (redrawBtn) redrawBtn.addEventListener('click', beginRedraw);
+    var showBox = el('manualPinShow');
+    if (showBox) showBox.addEventListener('change', function () {
+      state.manualShow = !!showBox.checked;
+      var reg = R.getMap('infraMap');
+      if (!state.manualShow && reg) reg.map.closePopup();
+      renderManualPinsOnMap();
+    });
+    var form = el('manualPinForm');
+    if (form) form.addEventListener('submit', onManualSubmit);
+    var formCancel = el('manualPinFormCancel');
+    if (formCancel) formCancel.addEventListener('click', closeManualForm);
+    var typeSel = el('manualPinType');
+    if (typeSel) typeSel.addEventListener('change', function () {
+      if (state.draft && !state.placing) {
+        var reg = ensureManualMapBinding();
+        renderDraftOverlay(reg);
+        updateManualGeometryInfo();
+      }
+    });
+    var nameInput = el('manualPinName');
+    if (nameInput) nameInput.addEventListener('input', function () { nameInput.classList.remove('is-invalid'); });
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('[data-manual-action]') : null;
+      if (!btn) return;
+      ev.preventDefault();
+      handleManualAction(btn.getAttribute('data-manual-action'), btn.getAttribute('data-pin-id') || btn.getAttribute('data-pin'));
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        if (state.placing) cancelPlacing();
+        else if (state.formMode) closeManualForm();
+        return;
+      }
+      var t = ev.target || {};
+      var tag = String(t.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      if (!state.placing || state.placing.mode === 'move' || state.placing.geometry_type === 'point') return;
+      if (ev.key === 'Enter') { ev.preventDefault(); finishPlacing(); }
+      else if (ev.key === 'Backspace') { ev.preventDefault(); undoPlacingVertex(); }
+    });
   }
 
   /* ---------------------------------------------------------- charts */
@@ -736,6 +2012,7 @@
     Array.prototype.forEach.call(sections, function (s) { s.hidden = !p.available; });
     if (!p.available) return;
     renderMap(p);
+    renderManualPanel();
     renderCharts(p);
     renderInfraTable(p);
     renderByCategory(p);
@@ -767,6 +2044,7 @@
   }
 
   function bind() {
+    bindManual();
     ['iYear', 'iDistrict', 'iCategory', 'iHotspot', 'iInfra', 'iThreshold'].forEach(function (id) {
       var node = el(id);
       if (node) node.addEventListener('change', load);
@@ -781,5 +2059,5 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', function () { bind(); load(); });
+  document.addEventListener('DOMContentLoaded', function () { bind(); load(); loadManualPins(); });
 })();

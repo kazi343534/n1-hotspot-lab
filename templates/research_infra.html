@@ -76,11 +76,71 @@
         <div class="eyebrow">Map</div>
         <h2 id="infraMapTitle">Crashes near the selected infrastructure</h2>
       </div>
-      <p class="section-aside">Every mapped infrastructure type in the OSM snapshot is drawn with its real geometry in a distinct colour (points, lines and polygons; multipart clusters show every member part). The selected type is drawn bold with a white casing; use the legend below the map to show/hide types or highlight another one. Crashes within the threshold are orange dots, crashes farther away are pale grey. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items.</p>
+      <p class="section-aside">Every mapped infrastructure type in the OSM snapshot is drawn with its real geometry in a distinct colour (points, lines and polygons; multipart clusters show every member part). The selected type is drawn bold with a white casing; use the legend below the map to show/hide types or highlight another one. <strong>Click any mapped feature</strong> (bus stop, market, school, bridge, etc.) to see its name and OSM details; features with no name in OSM say so explicitly. Crashes within the threshold are orange dots, crashes farther away are pale grey. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items.</p>
     </div>
     <div class="map-layout research-map-layout">
       <div class="infra-map-col">
         <div class="map-frame research-map" id="infraMap"></div>
+        <div class="manual-pin-panel" id="manualPinPanel" aria-label="Manual infrastructure pins">
+          <div class="manual-pin-head">
+            <div class="manual-pin-intro">
+              <div class="eyebrow"><span class="manual-legend-pin" aria-hidden="true"></span>Manual infrastructure</div>
+              <p>Missing infrastructure that OSM does not map? Drop a <strong>point pin</strong>, or draw a <strong>line</strong> or <strong>area</strong> (for example a foot overbridge as a line), then choose its type and name it. Saved lines and areas use the same type colour and real geometry style as the OSM map layers. Manual features live in a separate server-side file and are <strong>never counted in OSM totals, charts or distance statistics</strong>.</p>
+            </div>
+            <div class="manual-pin-head-actions">
+              <label class="manual-pin-show" for="manualPinShow"><input type="checkbox" id="manualPinShow" checked> Show on map</label>
+              <label class="manual-pin-geom-wrap" for="manualPinGeom">
+                <span>Draw as</span>
+                <select id="manualPinGeom" aria-label="Geometry to draw">
+                  <option value="point" selected>Point (pin)</option>
+                  <option value="line">Line</option>
+                  <option value="polygon">Area</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-primary btn-sm" id="manualPinAdd">＋ Drop a pin on map</button>
+            </div>
+          </div>
+          <div class="manual-pin-mode" id="manualPinMode" hidden>
+            <span class="manual-pin-mode-dot" aria-hidden="true"></span>
+            <span id="manualPinModeText"></span>
+            <span class="manual-pin-mode-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="manualPinUndoPoint" hidden>Undo last point</button>
+              <button type="button" class="btn btn-primary btn-sm" id="manualPinFinishDraw" hidden>Finish</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="manualPinCancelPlace">Cancel</button>
+            </span>
+          </div>
+          <form class="manual-pin-form" id="manualPinForm" autocomplete="off" novalidate hidden>
+            <input type="hidden" id="manualPinId" value="">
+            <div class="manual-pin-form-grid">
+              <label class="manual-pin-field" for="manualPinType">
+                <span>Infrastructure type</span>
+                <select id="manualPinType" name="type"></select>
+              </label>
+              <label class="manual-pin-field" for="manualPinName">
+                <span>Name <em>required</em></span>
+                <input type="text" id="manualPinName" name="name" maxlength="120" placeholder="e.g. Bypass bus stand">
+              </label>
+              <label class="manual-pin-field manual-pin-field-wide" for="manualPinNotes">
+                <span>Notes <em>optional</em></span>
+                <input type="text" id="manualPinNotes" name="notes" maxlength="500" placeholder="Landmark, side of road, why it is missing…">
+              </label>
+            </div>
+            <div class="manual-pin-geom-bar" id="manualPinGeomBar">
+              <span class="manual-pin-geom-info" id="manualPinGeomInfo"></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="manualPinRedraw" hidden>Redraw</button>
+            </div>
+            <div class="manual-pin-form-foot">
+              <span class="manual-pin-coords" id="manualPinCoords"></span>
+              <div class="manual-pin-form-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="manualPinFormCancel">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="manualPinSave">Save pin</button>
+              </div>
+            </div>
+            <p class="manual-pin-form-msg" id="manualPinFormMsg" role="alert" hidden></p>
+          </form>
+          <div class="manual-pin-status" id="manualPinStatus" role="status" hidden></div>
+          <div class="manual-pin-list" id="manualPinList"></div>
+        </div>
         <div class="infra-map-legend" id="infraMapLegend" aria-label="Map layers and legend"></div>
       </div>
       <aside class="side-card" id="infraSide"></aside>

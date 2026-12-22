@@ -15,6 +15,8 @@ import copy
 import json
 import math
 import sys
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -24,6 +26,7 @@ if str(ROOT) not in sys.path:
 
 import research_analysis as RA  # noqa: E402
 import research_build_controls as RBC  # noqa: E402
+import research_manual_infra as RMI  # noqa: E402
 import research_osm_fetch as ROF  # noqa: E402
 
 PROD_BUNDLE = None
@@ -734,6 +737,331 @@ class DedupeRuleTests(unittest.TestCase):
         named_feat = [f for f in feats if f["osm_id"] == 204][0]
         self.assertEqual(named_feat["name"], "Test U-turn")
         self.assertEqual(named_feat["n_members"], 1)
+
+
+class ManualPinStoreTests(unittest.TestCase):
+    """F4 manual pins: a separate, validated user-annotation store (never OSM data)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "research" / "manual_infrastructure.json"
+        self.store = RMI.ManualPinStore(self.path)
+
+    def test_empty_store_payload(self):
+        out = self.store.list_payload()
+        self.assertEqual(out["count"], 0)
+        self.assertEqual(out["pins"], [])
+        self.assertFalse(out["included_in_statistics"])
+        self.assertIn("not included in OSM counts", out["note"])
+        self.assertEqual(out["corridor"], RMI.CORRIDOR)
+        self.assertFalse(self.path.exists())  # listing never creates the file
+
+    def test_create_public_view_persistence_and_file_layout(self):
+        res = self.store.create({"type": "bus_stop", "name": "  Bypass   bus\tstand ",
+                                 "notes": "  missing from OSM  ", "lat": 23.1234567, "lon": 90.5})
+        pin = res["pin"]
+        self.assertEqual(pin["type"], "bus_stop")
+        self.assertEqual(pin["type_label"], RA.INFRA_BY_KEY["bus_stop"]["label"])
+        self.assertEqual(pin["type_short"], RA.INFRA_BY_KEY["bus_stop"]["short"])
+        self.assertEqual(pin["type_color"], RA.INFRA_COLORS["bus_stop"])
+        self.assertEqual(pin["name"], "Bypass bus stand")
+        self.assertEqual(pin["notes"], "missing from OSM")
+        self.assertEqual(pin["lat"], 23.123457)  # rounded to 6 dp
+        self.assertEqual(pin["lon"], 90.5)
+        self.assertTrue(pin["inside_corridor"])
+        self.assertEqual(pin["source"], "manual")
+        self.assertFalse(pin["included_in_statistics"])
+        self.assertTrue(pin["created_at"] and pin["updated_at"])
+        self.assertEqual(res["count"], 1)
+        self.assertFalse(res["included_in_statistics"])
+        # persisted to its own JSON file with explicit separation metadata
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["schema"], RMI.SCHEMA)
+        self.assertEqual(len(raw["pins"]), 1)
+        self.assertIn("Never merged into the OSM snapshot", raw["note"])
+        self.assertEqual(raw["pins"][0]["id"], pin["id"])
+        self.assertFalse(any(p.name.endswith(".tmp") for p in self.path.parent.iterdir()))
+        # a fresh store instance reads the same data (persistence across restarts)
+        fresh = RMI.ManualPinStore(self.path).list_payload()
+        self.assertEqual(fresh["count"], 1)
+        self.assertEqual(fresh["pins"][0]["name"], "Bypass bus stand")
+        self.assertFalse(fresh["included_in_statistics"])
+
+    def test_outside_corridor_flag_and_numeric_strings(self):
+        res = self.store.create({"type": "school", "name": "Far school", "lat": "21.5", "lon": "89.0"})
+        self.assertEqual(res["pin"]["lat"], 21.5)
+        self.assertFalse(res["pin"]["inside_corridor"])
+        self.assertEqual(res["pin"]["notes"], "")
+
+    def test_update_and_delete(self):
+        pin = self.store.create({"type": "market", "name": "Old market", "notes": "n1",
+                                 "lat": 23.1, "lon": 90.5})["pin"]
+        upd = self.store.update(pin["id"], {"name": "New market", "type": "commercial_area",
+                                            "notes": "", "lat": 23.2, "lon": 90.6})
+        p2 = upd["pin"]
+        self.assertEqual(p2["id"], pin["id"])
+        self.assertEqual(p2["name"], "New market")
+        self.assertEqual(p2["type"], "commercial_area")
+        self.assertEqual(p2["type_color"], RA.INFRA_COLORS["commercial_area"])
+        self.assertEqual(p2["notes"], "")
+        self.assertEqual((p2["lat"], p2["lon"]), (23.2, 90.6))
+        self.assertEqual(p2["created_at"], pin["created_at"])
+        self.assertTrue(p2["updated_at"] >= pin["created_at"])
+        self.assertEqual(self.store.list_payload()["count"], 1)
+        # partial update leaves other fields untouched
+        p3 = self.store.update(pin["id"], {"notes": "only notes"})["pin"]
+        self.assertEqual((p3["name"], p3["type"], p3["lat"]), ("New market", "commercial_area", 23.2))
+        self.assertEqual(p3["notes"], "only notes")
+        deleted = self.store.delete(pin["id"])
+        self.assertEqual(deleted["deleted"], pin["id"])
+        self.assertEqual(deleted["count"], 0)
+        self.assertFalse(deleted["included_in_statistics"])
+        self.assertEqual(self.store.list_payload()["pins"], [])
+        for call in (lambda: self.store.update(pin["id"], {"name": "x"}),
+                     lambda: self.store.delete(pin["id"])):
+            with self.assertRaises(RMI.ManualPinError) as ctx:
+                call()
+            self.assertEqual(ctx.exception.status, 404)
+
+    def test_geometry_line_and_polygon_create_anchor_and_translate(self):
+        # Point created with explicit geometry fields behaves like a point pin.
+        pt = self.store.create({"type": "bus_stop", "name": "Point geometry",
+                                "geometry_type": "point", "coords": [[23.1, 90.5]]})["pin"]
+        self.assertEqual((pt["geometry_type"], pt["coords"], pt["vertex_count"]), ("point", [[23.1, 90.5]], 1))
+        self.assertEqual((pt["lat"], pt["lon"]), (23.1, 90.5))
+        self.assertEqual(self.store.delete(pt["id"])["count"], 0)
+
+        # A drawn line gets a midpoint-along-length anchor and real coords.
+        line = self.store.create({"type": "foot_overbridge", "name": "Drawn foot overbridge",
+                                  "geometry_type": "line",
+                                  "coords": [[23.2, 90.5], [23.3, 90.7]]})["pin"]
+        self.assertEqual(line["geometry_type"], "line")
+        self.assertEqual(line["coords"], [[23.2, 90.5], [23.3, 90.7]])
+        self.assertEqual(line["vertex_count"], 2)
+        self.assertEqual((line["lat"], line["lon"]), (23.25, 90.6))
+        self.assertEqual(line["type_color"], RA.INFRA_COLORS["foot_overbridge"])
+        self.assertFalse(line["included_in_statistics"])
+
+        # PATCH lat/lon on a line translates every vertex server-side.
+        moved = self.store.update(line["id"], {"lat": 23.35, "lon": 90.8})["pin"]
+        self.assertEqual(moved["coords"], [[23.3, 90.7], [23.4, 90.9]])
+        self.assertEqual((moved["lat"], moved["lon"]), (23.35, 90.8))
+        self.assertEqual(moved["vertex_count"], 2)
+
+        # PATCH coords redraws the geometry and recomputes its anchor.
+        redrawn = self.store.update(line["id"], {"coords": [[23.0, 90.0], [23.02, 90.02]]})["pin"]
+        self.assertEqual(redrawn["coords"], [[23.0, 90.0], [23.02, 90.02]])
+        self.assertEqual((redrawn["lat"], redrawn["lon"]), (23.01, 90.01))
+
+        # A polygon gets an area-weighted centroid; explicit closing vertex is stripped.
+        square = [[23.0, 90.0], [23.0, 90.02], [23.02, 90.02], [23.02, 90.0], [23.0, 90.0]]
+        poly = self.store.create({"type": "market", "name": "Drawn market area",
+                                  "geometry_type": "polygon", "coords": square})["pin"]
+        self.assertEqual(poly["geometry_type"], "polygon")
+        self.assertEqual(poly["coords"], square[:-1])
+        self.assertEqual(poly["vertex_count"], 4)
+        self.assertEqual((poly["lat"], poly["lon"]), (23.01, 90.01))
+        # Consecutive duplicate vertices are normalised away.
+        dup = self.store.update(poly["id"], {"coords": [
+            [23.0, 90.0], [23.0, 90.0], [23.0, 90.02], [23.02, 90.02], [23.02, 90.0]]})["pin"]
+        self.assertEqual(dup["coords"], square[:-1])
+        self.assertEqual(dup["vertex_count"], 4)
+        # Moving a polygon translates all vertices and updates the anchor.
+        pm = self.store.update(poly["id"], {"lat": 23.11, "lon": 90.11})["pin"]
+        self.assertEqual(pm["coords"], [[23.1, 90.1], [23.1, 90.12], [23.12, 90.12], [23.12, 90.1]])
+        self.assertEqual((pm["lat"], pm["lon"]), (23.11, 90.11))
+        # Renaming alone keeps geometry untouched.
+        renamed = self.store.update(poly["id"], {"name": "Renamed market area"})["pin"]
+        self.assertEqual(renamed["coords"], pm["coords"])
+        self.assertEqual((renamed["lat"], renamed["lon"]), (23.11, 90.11))
+        listed = self.store.list_payload()
+        self.assertEqual(listed["geometry_types"], ["point", "line", "polygon"])
+        self.assertEqual(listed["count"], 2)
+        # Stored file carries schema 2, explicit geometry, and no statistics flags on records.
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["schema"], 2)
+        self.assertEqual([p["geometry_type"] for p in raw["pins"]], ["line", "polygon"])
+        self.assertTrue(all(p["coords"] for p in raw["pins"]))
+
+    def test_geometry_validation_and_legacy_point_records(self):
+        bad = [
+            ({"type": "bus_stop", "name": "x", "geometry_type": "circle", "coords": [[23, 90]]},
+             "point, line or polygon"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line"}, "Coordinates are required"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line", "coords": "nope"}, "list of [latitude, longitude]"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line", "coords": [[23, 90]]}, "at least 2 distinct"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line",
+              "coords": [[23, 90], [23, 90]]}, "at least 2 distinct"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line", "coords": [[23, 90], [23]]},
+             "pair"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line", "coords": [[23, 90], ["a", 91]]},
+             "number"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line", "coords": [[23, 90], [95, 91]]},
+             "between -90 and 90"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "polygon",
+              "coords": [[23, 90], [23, 91]]}, "at least 3 distinct"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "polygon",
+              "coords": [[23, 90], [23, 91], [23, 91]]}, "at least 3 distinct"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "polygon",
+              "coords": [[23, 90], [23, 91], [23, 92]]}, "straight line"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "point",
+              "coords": [[23, 90], [23.1, 91]]}, "exactly one coordinate"),
+            ({"type": "bus_stop", "name": "x", "geometry_type": "line",
+              "coords": [[23 + i * 1e-4, 90 + i * 1e-4] for i in range(RMI.MAX_VERTICES + 1)]}, "at most 500"),
+        ]
+        for payload, fragment in bad:
+            with self.subTest(payload=str(payload)[:70]):
+                with self.assertRaises(RMI.ManualPinError) as ctx:
+                    self.store.create(payload)
+                self.assertEqual(ctx.exception.status, 400)
+                self.assertIn(fragment.lower(), ctx.exception.message.lower())
+        self.assertEqual(self.store.list_payload()["count"], 0)
+        self.assertFalse(self.path.exists())
+
+        # Legacy schema-1 point records (no geometry keys) still load as point geometry.
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        legacy_file = {"schema": 1, "pins": [{
+            "id": "legacy000001", "type": "foot_overbridge", "name": "Legacy point",
+            "notes": "old record", "lat": 23.694885, "lon": 90.489943,
+            "created_at": "2026-12-21T10:17:24+00:00", "updated_at": "2026-12-21T10:17:40+00:00"}]}
+        legacy_text = json.dumps(legacy_file)
+        self.path.write_text(legacy_text, encoding="utf-8")
+        listed = self.store.list_payload()
+        self.assertEqual(listed["count"], 1)
+        lp = listed["pins"][0]
+        self.assertEqual((lp["geometry_type"], lp["coords"], lp["vertex_count"]),
+                         ("point", [[23.694885, 90.489943]], 1))
+        self.assertEqual((lp["lat"], lp["lon"]), (23.694885, 90.489943))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), legacy_text)  # listing never rewrites
+        # Updating a legacy pin migrates it to explicit geometry on save.
+        upd = self.store.update("legacy000001", {"name": "Legacy point renamed"})["pin"]
+        self.assertEqual((upd["geometry_type"], upd["coords"]), ("point", [[23.694885, 90.489943]]))
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["schema"], 2)
+        self.assertEqual(raw["pins"][0]["geometry_type"], "point")
+        self.assertEqual(raw["pins"][0]["coords"], [[23.694885, 90.489943]])
+
+    def test_geometry_bad_updates_leave_shape_untouched(self):
+        line = self.store.create({"type": "flyover", "name": "Keep line", "geometry_type": "line",
+                                  "coords": [[23.2, 90.5], [23.3, 90.7]]})["pin"]
+        for payload in ({"coords": [[23, 90]]},
+                        {"coords": [[23, 90], [23, 90]]},
+                        {"geometry_type": "polygon", "coords": [[23, 90], [23, 91]]},
+                        {"geometry_type": "bogus"},
+                        {"lat": 95, "lon": 90.7},
+                        {"lat": 89.98, "lon": 90.7}):  # translation would push a vertex above 90° latitude
+            with self.subTest(payload=payload):
+                with self.assertRaises(RMI.ManualPinError) as ctx:
+                    self.store.update(line["id"], payload)
+                self.assertEqual(ctx.exception.status, 400)
+        after = self.store.list_payload()["pins"][0]
+        self.assertEqual(after["coords"], [[23.2, 90.5], [23.3, 90.7]])
+        self.assertEqual((after["lat"], after["lon"]), (23.25, 90.6))
+
+    def test_validation_rejections_leave_store_untouched(self):
+        bad_payloads = [
+            ("not a dict", "object"),
+            ({"name": "x", "lat": 23, "lon": 90}, "valid infrastructure type"),
+            ({"type": "nonsense", "name": "x", "lat": 23, "lon": 90}, "valid infrastructure type"),
+            ({"type": "bus_stop", "lat": 23, "lon": 90}, "Name is required"),
+            ({"type": "bus_stop", "name": "   ", "lat": 23, "lon": 90}, "Name is required"),
+            ({"type": "bus_stop", "name": "x" * 121, "lat": 23, "lon": 90}, "120 characters"),
+            ({"type": "bus_stop", "name": "x", "notes": "y" * 501, "lat": 23, "lon": 90}, "500 characters"),
+            ({"type": "bus_stop", "name": 5, "lat": 23, "lon": 90}, "Name must be text"),
+            ({"type": "bus_stop", "name": "x", "notes": 5, "lat": 23, "lon": 90}, "Notes must be text"),
+            ({"type": "bus_stop", "name": "x", "lat": 23, "lon": 90, "notes": ["a"]}, "Notes must be text"),
+            ({"type": "bus_stop", "name": "x", "lon": 90}, "Latitude must be a number"),
+            ({"type": "bus_stop", "name": "x", "lat": "abc", "lon": 90}, "Latitude must be a number"),
+            ({"type": "bus_stop", "name": "x", "lat": True, "lon": 90}, "Latitude must be a number"),
+            ({"type": "bus_stop", "name": "x", "lat": 23, "lon": False}, "Longitude must be a number"),
+            ({"type": "bus_stop", "name": "x", "lat": 90.5, "lon": 90}, "between -90 and 90"),
+            ({"type": "bus_stop", "name": "x", "lat": 23, "lon": 181}, "between -180 and 180"),
+            ({"type": "bus_stop", "name": "x", "lat": float("nan"), "lon": 90}, "between -90 and 90"),
+            ({"type": "bus_stop", "name": "x", "lat": float("inf"), "lon": 90}, "between -90 and 90"),
+        ]
+        for payload, fragment in bad_payloads:
+            with self.subTest(payload=str(payload)[:70]):
+                with self.assertRaises(RMI.ManualPinError) as ctx:
+                    self.store.create(payload)
+                self.assertEqual(ctx.exception.status, 400)
+                self.assertIn(fragment.lower(), ctx.exception.message.lower())
+        self.assertEqual(self.store.list_payload()["count"], 0)
+        self.assertFalse(self.path.exists())
+        # boundary values are accepted
+        ok = self.store.create({"type": "bus_stop", "name": "x" * 120, "notes": "y" * 500,
+                                "lat": -90, "lon": 180})["pin"]
+        self.assertEqual(len(ok["name"]), 120)
+        self.assertEqual(len(ok["notes"]), 500)
+        self.assertEqual((ok["lat"], ok["lon"]), (-90.0, 180.0))
+        # update validation: no fields, bad values, unknown field only
+        for payload in ({}, {"unknown": 1}, {"name": "  "}, {"type": "nope"}, {"lat": 95}, {"lon": "x"},
+                        {"notes": "z" * 501}, "not a dict"):
+            with self.subTest(update=str(payload)[:50]):
+                with self.assertRaises(RMI.ManualPinError) as ctx:
+                    self.store.update(ok["id"], payload)
+                self.assertEqual(ctx.exception.status, 400)
+        after = self.store.list_payload()["pins"][0]
+        self.assertEqual((after["name"], after["lat"], after["lon"]), ("x" * 120, -90.0, 180.0))
+
+    def test_corrupt_store_raises_500_errors(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        cases = [
+            "{not json",
+            "",
+            "[]",
+            '{"pins": {}}',
+            '{"pins": [{"id": "a"}]}',
+            '{"pins": [{"id": "a", "type": "bus_stop", "name": "x", "lat": 23, "lon": 90}]}',
+            '{"pins": [{"id": "a", "type": "nope", "name": "x", "lat": 23, "lon": 90, "created_at": "t"}]}',
+            json.dumps({"pins": [
+                {"id": "a", "type": "bus_stop", "name": "x", "lat": 23, "lon": 90, "created_at": "t"},
+                {"id": "a", "type": "bus_stop", "name": "y", "lat": 23, "lon": 90, "created_at": "t"},
+            ]}),
+        ]
+        for text in cases:
+            with self.subTest(text=text[:40]):
+                self.path.write_text(text, encoding="utf-8")
+                for call in (self.store.list_payload,
+                             lambda: self.store.create({"type": "bus_stop", "name": "n", "lat": 23, "lon": 90})):
+                    with self.assertRaises(RMI.ManualPinError) as ctx:
+                        call()
+                    self.assertEqual(ctx.exception.status, 500)
+                self.assertEqual(self.path.read_text(encoding="utf-8"), text)  # never overwritten
+
+    def test_pin_limit_and_concurrent_creates(self):
+        old_limit = RMI.MAX_PINS
+        RMI.MAX_PINS = 2
+        try:
+            self.store.create({"type": "bus_stop", "name": "one", "lat": 23, "lon": 90})
+            self.store.create({"type": "bus_stop", "name": "two", "lat": 23, "lon": 90})
+            with self.assertRaises(RMI.ManualPinError) as ctx:
+                self.store.create({"type": "bus_stop", "name": "three", "lat": 23, "lon": 90})
+            self.assertIn("limit reached", ctx.exception.message)
+            self.assertEqual(self.store.list_payload()["count"], 2)
+        finally:
+            RMI.MAX_PINS = old_limit
+        # concurrent creates are serialized by the store lock: no lost updates
+        store2 = RMI.ManualPinStore(Path(self._tmp.name) / "research" / "concurrent.json")
+        errors = []
+
+        def worker(i):
+            try:
+                store2.create({"type": "school", "name": f"School {i}", "lat": 23.0 + i / 1000, "lon": 90.5})
+            except Exception as exc:  # pragma: no cover - only on a real race bug
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        listed = store2.list_payload()
+        self.assertEqual(listed["count"], 10)
+        self.assertEqual(len({p["id"] for p in listed["pins"]}), 10)
+        self.assertEqual(sorted(p["name"] for p in listed["pins"]),
+                         sorted(f"School {i}" for i in range(10)))
 
 
 class ProductionDataTests(unittest.TestCase):
@@ -1664,6 +1992,77 @@ class ProductionDataTests(unittest.TestCase):
         self.assertIsNone(pu["selected"])
         self.assertEqual(pu["headline"]["infra_available"], False)
 
+    def test_feature4_map_features_carry_click_popup_details(self):
+        """Every mapped OSM feature carries name + provenance for its click popup."""
+        p = RA.payload_infrastructure(self.bundle)
+        layers = {l["key"]: l for l in p["map"]["infra_layers"]}
+        raw = json.loads((ROOT / "data" / "research" / "infrastructure_osm.json").read_text(encoding="utf-8"))
+        raw_by_id = {(f["osm_type"], f["osm_id"]): f for f in raw["features"]}
+        variant_keys = ("name", "name:en", "name:bn", "alt_name", "old_name", "official_name", "short_name")
+        total = named = unnamed = with_variants = with_tags = 0
+        for key, layer in layers.items():
+            for f in layer["features"]:
+                total += 1
+                self.assertIsInstance(f["name"], str)
+                self.assertIsInstance(f["name_variants"], list)
+                self.assertIsInstance(f["tags"], dict)
+                self.assertNotIn(f["name"], f["name_variants"])
+                self.assertEqual(len(f["name_variants"]), len(set(f["name_variants"])))
+                for v in f["name_variants"]:
+                    self.assertIsInstance(v, str)
+                    self.assertTrue(v.strip())
+                for tk, tv in f["tags"].items():
+                    self.assertIsInstance(tv, str)
+                    self.assertTrue(tk and 0 < len(tv) <= 80)
+                if f["name"]:
+                    named += 1
+                else:
+                    unnamed += 1
+                    self.assertEqual(f["name_variants"], [])  # no name is never guessed
+                with_variants += 1 if f["name_variants"] else 0
+                with_tags += 1 if f["tags"] else 0
+                # every popup field is traceable to the read-only OSM snapshot
+                src = raw_by_id[(f["osm_type"], f["osm_id"])]
+                self.assertEqual(f["name"], (src.get("name") or "").strip())
+                raw_tags = src.get("tags") or {}
+                raw_variants = [str(raw_tags.get(k) or "").strip() for k in variant_keys]
+                for v in f["name_variants"]:
+                    self.assertIn(v, raw_variants)
+                for tk, tv in f["tags"].items():
+                    self.assertIn(tk, RA._INFRA_MAP_TAG_KEYS)
+                    self.assertNotIn(tk, variant_keys)
+                    self.assertEqual(tv, str(raw_tags[tk]).strip()[:80])
+        self.assertEqual(total, 2531)
+        self.assertEqual(total, p["map"]["all_infra_mapped_total"])
+        self.assertEqual(named, 2136)
+        self.assertEqual(unnamed, 395)
+        self.assertEqual(with_variants, 291)
+        self.assertEqual(with_tags, 2531)
+        # bus stops: names when OSM has them, explicit empty name otherwise
+        bs = layers["bus_stop"]["features"]
+        self.assertEqual(sum(1 for f in bs if f["name"]), 400)
+        self.assertEqual(sum(1 for f in bs if not f["name"]), 9)
+        rah = next(f for f in bs if f["name"] == "Rahattarpul")
+        self.assertEqual(rah["tags"].get("highway"), "bus_stop")
+        self.assertEqual(rah["tags"].get("public_transport"), "platform")
+        khil = next(f for f in layers["flyover"]["features"] if f["name"] == "Khilgaon Flyover")
+        self.assertIn("খিলগাও ফ্লাইওভার", khil["name_variants"])
+        nilkhet = next(f for f in layers["market"]["features"] if f["name"] == "Nilkhet Book Market")
+        self.assertIn("নীলক্ষেত বই মার্কেট", nilkhet["name_variants"])
+        self.assertEqual(nilkhet["tags"], {"amenity": "marketplace"})
+        # popup fields do not change any count or statistic
+        self.assertEqual(p["headline"]["selected_infra_mapped_count"], 360)
+        self.assertEqual(p["headline"]["near_crashes"], 253)
+        self.assertEqual(p["headline"]["spatial_crashes_used"], 419)
+        self.assertEqual(p["headline"]["infra_snapshot"]["feature_count"], 2980)
+        self.assertEqual(p["headline"]["infra_snapshot"]["raw_feature_count"], 4187)
+        lim = " ".join(p["limitations"]).lower()
+        self.assertIn("manual pins", lim)
+        self.assertIn("never included in osm counts", lim)
+        # the OSM snapshot stays read-only and carries no manual-pin data
+        self.assertNotIn("manual", raw)
+        self.assertNotIn("manual_pins", p["map"])
+
     # ------------------------------------------------------------- Hub
     def test_research_hub_payload(self):
         p = RA.payload_research_hub(self.bundle)
@@ -1746,7 +2145,11 @@ class FlaskResearchApiTests(unittest.TestCase):
             "/research/hotspot-trends": ["research_trends.js", "Year-by-year hotspot change",
                                          "matrixWrap", "yearlyRankingsWrap", "research-tabs"],
             "/research/infrastructure": ["research_infra.js", "road infrastructure",
-                                         "chartProxProfile", "infraTableWrap", "research-tabs"],
+                                         "chartProxProfile", "infraTableWrap", "research-tabs",
+                                         "manualPinPanel", "manualPinAdd", "manualPinForm",
+                                         "manualPinGeom", "manualPinGeomInfo", "manualPinRedraw",
+                                         "manualPinFinishDraw", "manualPinUndoPoint",
+                                         "manualPinList", "Click any mapped feature"],
         }
         for url, markers in pages.items():
             with self.subTest(url=url):
@@ -1840,6 +2243,74 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertEqual(f4m["map"]["crashes"], [])
         self.assertEqual(len(f4m["trend"]["thresholds"]["500"]["near"]), 12)
 
+    def test_feature4_page_has_click_popups_and_manual_pin_hooks(self):
+        with self.client.get("/research/infrastructure") as page_resp:
+            html = page_resp.get_data(as_text=True)
+        for marker in ("manualPinPanel", "manualPinShow", "manualPinMode", "manualPinCancelPlace",
+                       "manualPinType", "manualPinName", "manualPinNotes", "manualPinCoords",
+                       "manualPinSave", "manualPinFormCancel", "manualPinStatus",
+                       "manualPinGeom", "manualPinGeomInfo", "manualPinRedraw",
+                       "manualPinFinishDraw", "manualPinUndoPoint",
+                       "Point (pin)", "Draw as", "draw a <strong>line</strong>", "foot overbridge",
+                       "never counted in OSM totals", "Drop a pin on map", "separate server-side file"):
+            self.assertIn(marker, html)
+        with self.client.get("/static/js/research_infra.js") as js_resp:
+            js = js_resp.get_data(as_text=True)
+        for marker in (
+            "function featurePopupHtml",
+            "shape.bindPopup(function () { return featurePopupHtml(f, meta, isSelected); }",
+            "No name is recorded in OpenStreetMap for this ",
+            "return 'Unnamed ' + typeLower(typeName);",
+            "function manualPinIcon",
+            "function loadManualPins",
+            "/api/research/manual-infrastructure",
+            "bind(); load(); loadManualPins();",
+            "excluded from OSM counts, charts and distance statistics",
+            "data-manual-action",
+            # shared-canvas click fix: one renderer + draw-order restacking
+            "function vectorRenderer",
+            "tolerance: 5",
+            "L.canvas({ pane: 'infraVectorPane'",
+            "function restackVectorOrder",
+            "infraVectorPane",
+            # geometry drawing / editing support
+            "function manualFeatureLayers",
+            "function renderPlacingOverlay",
+            "function renderDraftOverlay",
+            "function beginRedraw",
+            "function onMapDblClick",
+            "data-manual-geometry",
+            "geometry_type",
+            "manualPinGeom",
+            "manualPinFinishDraw",
+            "manualPinUndoPoint",
+            "manualPinGeomInfo",
+            "manualPinRedraw",
+            "doubleClickZoom",
+            "One shared canvas renderer",
+        ):
+            self.assertIn(marker, js)
+        with self.client.get("/static/css/style.css") as css_resp:
+            css = css_resp.get_data(as_text=True)
+        for marker in (".manual-pin-panel", ".manual-pin-icon", ".infra-popup-title",
+                       ".manual-pin-popup-warn", ".manual-pin-mode", "#infraMap.is-placing-pin",
+                       ".manual-pin-geom-wrap", ".manual-pin-geom-bar", ".manual-pin-geom-swatch",
+                       ".manual-vertex-div-icon", ".manual-shape-handle",
+                       ".manual-pin-dot.is-line", ".manual-pin-dot.is-polygon"):
+            self.assertIn(marker, css)
+
+    def test_manual_infrastructure_get_is_read_only_on_real_app(self):
+        path = RA.DATA_DIR / "research" / "manual_infrastructure.json"
+        before = path.stat().st_mtime_ns if path.exists() else None
+        r = self.client.get("/api/research/manual-infrastructure")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.is_json)
+        out = r.get_json()
+        self.assertFalse(out["included_in_statistics"])
+        self.assertEqual(out["count"], len(out["pins"]))
+        self.assertIn("not included in osm counts", out["note"].lower())
+        self.assertEqual(path.stat().st_mtime_ns if path.exists() else None, before)
+
     def test_payloads_parse_strictly_in_browser_json(self):
         # Response bytes must be valid strict JSON (no bare NaN/Infinity tokens).
         for url in ("/api/research/overview", "/api/research/accident-types",
@@ -1879,6 +2350,238 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertIn('href="/research"', home)
         compare = self.client.get("/compare").get_data(as_text=True)
         self.assertIn("Compare", compare)
+
+
+class ManualPinApiTests(unittest.TestCase):
+    """Manual-pin CRUD API on an isolated temporary store (never touches data/)."""
+
+    def setUp(self):
+        from flask import Flask
+        import research_routes as RR
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmpdir = Path(self._tmp.name)
+        app = Flask(__name__, template_folder=str(ROOT / "templates"), static_folder=str(ROOT / "static"))
+        RR.init_research(app, self.tmpdir)
+        app.testing = True
+        self.client = app.test_client()
+        self.store_path = self.tmpdir / "research" / "manual_infrastructure.json"
+        self.assertNotEqual(self.store_path.resolve(), (RA.DATA_DIR / "research" / "manual_infrastructure.json").resolve())
+
+    def test_list_empty_store(self):
+        r = self.client.get("/api/research/manual-infrastructure")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.is_json)
+        out = r.get_json()
+        self.assertEqual(out["count"], 0)
+        self.assertEqual(out["pins"], [])
+        self.assertIs(out["included_in_statistics"], False)
+        self.assertIn("not included in osm counts", out["note"].lower())
+        self.assertEqual(out["corridor"], RMI.CORRIDOR)
+        self.assertIn("manual_infrastructure.json", out["store"])
+        self.assertFalse(self.store_path.exists())
+
+    def test_create_update_delete_roundtrip(self):
+        r = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "bus_stop", "name": "  API test stop ", "notes": "lane side",
+            "lat": 23.4567891, "lon": 90.5123456})
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(r.is_json)
+        created = r.get_json()
+        pin = created["pin"]
+        pid = pin["id"]
+        self.assertEqual(pin["name"], "API test stop")
+        self.assertEqual(pin["type"], "bus_stop")
+        self.assertEqual((pin["lat"], pin["lon"]), (23.456789, 90.512346))
+        self.assertTrue(pin["inside_corridor"])
+        self.assertEqual(pin["source"], "manual")
+        self.assertIs(pin["included_in_statistics"], False)
+        self.assertIs(created["included_in_statistics"], False)
+        self.assertEqual(created["count"], 1)
+        self.assertTrue(self.store_path.exists())
+        self.assertEqual(self.store_path.resolve().parent.parent, self.tmpdir.resolve())
+        # list reflects the new pin
+        listed = self.client.get("/api/research/manual-infrastructure").get_json()
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["pins"][0]["id"], pid)
+        self.assertIs(listed["included_in_statistics"], False)
+        # patch name/type/notes/coords
+        r = self.client.patch(f"/api/research/manual-infrastructure/{pid}", json={
+            "name": "Renamed stop", "type": "market", "notes": "moved", "lat": 23.5, "lon": 90.6})
+        self.assertEqual(r.status_code, 200)
+        upd = r.get_json()["pin"]
+        self.assertEqual((upd["name"], upd["type"], upd["notes"]), ("Renamed stop", "market", "moved"))
+        self.assertEqual((upd["lat"], upd["lon"]), (23.5, 90.6))
+        self.assertEqual(upd["type_color"], RA.INFRA_COLORS["market"])
+        self.assertEqual(upd["created_at"], pin["created_at"])
+        self.assertIs(upd["included_in_statistics"], False)
+        # delete, then 404 on repeat
+        r = self.client.delete(f"/api/research/manual-infrastructure/{pid}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["deleted"], pid)
+        self.assertEqual(r.get_json()["count"], 0)
+        self.assertIs(r.get_json()["included_in_statistics"], False)
+        r = self.client.delete(f"/api/research/manual-infrastructure/{pid}")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("not found", r.get_json()["error"].lower())
+        self.assertEqual(self.client.get("/api/research/manual-infrastructure").get_json()["count"], 0)
+        self.assertEqual(json.loads(self.store_path.read_text(encoding="utf-8"))["pins"], [])
+
+    def test_validation_and_error_json_contract(self):
+        bad = [
+            ({"data": "{not json", "content_type": "application/json"}, 400),
+            ({"json": {}}, 400),
+            ({"json": {"type": "nope", "name": "x", "lat": 23, "lon": 90}}, 400),
+            ({"json": {"type": "bus_stop", "name": "  ", "lat": 23, "lon": 90}}, 400),
+            ({"json": {"type": "bus_stop", "name": "x" * 121, "lat": 23, "lon": 90}}, 400),
+            ({"json": {"type": "bus_stop", "name": "x", "lat": 99, "lon": 90}}, 400),
+            ({"json": {"type": "bus_stop", "name": "x", "lat": 23, "lon": "abc"}}, 400),
+            ({"json": {"type": "bus_stop", "name": "x", "lat": 23, "lon": 90, "notes": "y" * 501}}, 400),
+            ({"json": ["not", "an", "object"]}, 400),
+            ({"data": "type=bus_stop&name=x", "content_type": "application/x-www-form-urlencoded"}, 400),
+        ]
+        for kwargs, status in bad:
+            with self.subTest(kwargs=str(kwargs)[:80]):
+                r = self.client.post("/api/research/manual-infrastructure", **kwargs)
+                self.assertEqual(r.status_code, status)
+                self.assertTrue(r.is_json)
+                body = r.get_json()
+                self.assertIn("error", body)
+                self.assertNotIn("Traceback", r.get_data(as_text=True))
+        self.assertFalse(self.store_path.exists())  # rejected requests never create the store
+        # fields map for form-level errors
+        r = self.client.post("/api/research/manual-infrastructure", json={"type": "bus_stop", "lat": 23, "lon": 90})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("name", r.get_json()["fields"])
+        # unknown id for PATCH and DELETE
+        r = self.client.patch("/api/research/manual-infrastructure/doesnotexist", json={"name": "x"})
+        self.assertEqual(r.status_code, 404)
+        self.assertTrue(r.is_json)
+        r = self.client.delete("/api/research/manual-infrastructure/doesnotexist")
+        self.assertEqual(r.status_code, 404)
+        self.assertTrue(r.is_json)
+        # create a valid pin, then invalid patches leave it untouched
+        pid = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "school", "name": "Keep me", "lat": 23.1, "lon": 90.5}).get_json()["pin"]["id"]
+        for payload in ({}, {"name": ""}, {"type": "bogus"}, {"lat": -91}, {"notes": "z" * 501}):
+            with self.subTest(patch=payload):
+                r = self.client.patch(f"/api/research/manual-infrastructure/{pid}", json=payload)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn("error", r.get_json())
+        listed = self.client.get("/api/research/manual-infrastructure").get_json()
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual((listed["pins"][0]["name"], listed["pins"][0]["type"]), ("Keep me", "school"))
+        # wrong method stays a 405
+        self.assertEqual(self.client.put("/api/research/manual-infrastructure").status_code, 405)
+
+    def test_corrupt_store_returns_500_json(self):
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        self.store_path.write_text("{broken", encoding="utf-8")
+        for method, url, kwargs in (
+            ("get", "/api/research/manual-infrastructure", {}),
+            ("post", "/api/research/manual-infrastructure",
+             {"json": {"type": "bus_stop", "name": "x", "lat": 23, "lon": 90}}),
+            ("patch", "/api/research/manual-infrastructure/any", {"json": {"name": "x"}}),
+            ("delete", "/api/research/manual-infrastructure/any", {}),
+        ):
+            with self.subTest(method=method):
+                r = getattr(self.client, method)(url, **kwargs)
+                self.assertEqual(r.status_code, 500)
+                self.assertTrue(r.is_json)
+                self.assertIn("unreadable", r.get_json()["error"].lower())
+                self.assertNotIn("Traceback", r.get_data(as_text=True))
+        self.assertEqual(self.store_path.read_text(encoding="utf-8"), "{broken")
+
+    def test_geometry_line_and_polygon_roundtrip_and_validation(self):
+        # Line geometry (e.g. a drawn foot overbridge) via POST.
+        r = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "foot_overbridge", "name": "API drawn foot overbridge", "notes": "drawn as line",
+            "geometry_type": "line", "coords": [[23.2, 90.5], [23.3, 90.7]]})
+        self.assertEqual(r.status_code, 201)
+        pin = r.get_json()["pin"]
+        pid = pin["id"]
+        self.assertEqual(pin["geometry_type"], "line")
+        self.assertEqual(pin["coords"], [[23.2, 90.5], [23.3, 90.7]])
+        self.assertEqual(pin["vertex_count"], 2)
+        self.assertEqual((pin["lat"], pin["lon"]), (23.25, 90.6))
+        self.assertIs(pin["included_in_statistics"], False)
+        # PATCH lat/lon translates the whole line on the server.
+        r = self.client.patch(f"/api/research/manual-infrastructure/{pid}", json={"lat": 23.35, "lon": 90.8})
+        self.assertEqual(r.status_code, 200)
+        moved = r.get_json()["pin"]
+        self.assertEqual(moved["coords"], [[23.3, 90.7], [23.4, 90.9]])
+        self.assertEqual((moved["lat"], moved["lon"]), (23.35, 90.8))
+        # PATCH coords redraws the line.
+        r = self.client.patch(f"/api/research/manual-infrastructure/{pid}", json={
+            "coords": [[23.0, 90.0], [23.02, 90.02]]})
+        self.assertEqual(r.status_code, 200)
+        redrawn = r.get_json()["pin"]
+        self.assertEqual(redrawn["coords"], [[23.0, 90.0], [23.02, 90.02]])
+        self.assertEqual((redrawn["lat"], redrawn["lon"]), (23.01, 90.01))
+        # Polygon via POST (explicit closing vertex stripped).
+        r = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "market", "name": "API drawn market area", "geometry_type": "polygon",
+            "coords": [[23.0, 90.0], [23.0, 90.02], [23.02, 90.02], [23.02, 90.0], [23.0, 90.0]]})
+        self.assertEqual(r.status_code, 201)
+        poly = r.get_json()["pin"]
+        self.assertEqual(poly["geometry_type"], "polygon")
+        self.assertEqual(poly["vertex_count"], 4)
+        self.assertEqual((poly["lat"], poly["lon"]), (23.01, 90.01))
+        listed = self.client.get("/api/research/manual-infrastructure").get_json()
+        self.assertEqual(listed["count"], 2)
+        self.assertEqual(listed["geometry_types"], ["point", "line", "polygon"])
+        self.assertIs(listed["included_in_statistics"], False)
+        # Invalid geometries return 400 JSON with a coords field message and are not stored.
+        for payload, fragment in (
+            ({"type": "foot_overbridge", "name": "bad", "geometry_type": "line"}, "required"),
+            ({"type": "foot_overbridge", "name": "bad", "geometry_type": "line", "coords": [[23.2, 90.5]]}, "2 distinct"),
+            ({"type": "market", "name": "bad", "geometry_type": "polygon",
+              "coords": [[23.0, 90.0], [23.0, 90.01], [23.0, 90.02]]}, "straight line"),
+            ({"type": "market", "name": "bad", "geometry_type": "circle", "coords": [[23.0, 90.0]]}, "point, line or polygon"),
+        ):
+            with self.subTest(payload=str(payload)[:70]):
+                r = self.client.post("/api/research/manual-infrastructure", json=payload)
+                self.assertEqual(r.status_code, 400)
+                self.assertTrue(r.is_json)
+                self.assertIn(fragment.lower(), r.get_json()["error"].lower())
+        r = self.client.post("/api/research/manual-infrastructure",
+                             json={"type": "foot_overbridge", "name": "bad", "geometry_type": "line"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("coords", r.get_json()["fields"])
+        self.assertEqual(self.client.get("/api/research/manual-infrastructure").get_json()["count"], 2)
+        # Invalid redraw leaves the stored line untouched.
+        r = self.client.patch(f"/api/research/manual-infrastructure/{pid}", json={"coords": [[23, 90]]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("coords", r.get_json()["fields"])
+        after = next(x for x in self.client.get("/api/research/manual-infrastructure").get_json()["pins"] if x["id"] == pid)
+        self.assertEqual(after["coords"], [[23.0, 90.0], [23.02, 90.02]])
+        # Cleanup round-trip.
+        self.assertEqual(self.client.delete(f"/api/research/manual-infrastructure/{pid}").status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/research/manual-infrastructure/{poly['id']}").status_code, 200)
+        self.assertEqual(self.client.get("/api/research/manual-infrastructure").get_json()["count"], 0)
+
+    def test_manual_pins_never_change_osm_payload(self):
+        if PROD_BUNDLE is None:
+            self.skipTest(PROD_SKIP_REASON or "Production data/research files not present.")
+        before = RA.payload_infrastructure(PROD_BUNDLE)
+        r = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "market", "name": "Not in OSM market", "lat": 23.5, "lon": 90.5})
+        self.assertEqual(r.status_code, 201)
+        r = self.client.post("/api/research/manual-infrastructure", json={
+            "type": "foot_overbridge", "name": "Not in OSM foot overbridge",
+            "geometry_type": "line", "coords": [[23.4, 90.5], [23.5, 90.7]]})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.client.get("/api/research/manual-infrastructure").get_json()["count"], 2)
+        after = RA.payload_infrastructure(PROD_BUNDLE)
+        self.assertEqual(before["headline"], after["headline"])
+        self.assertEqual(before["infra_table"], after["infra_table"])
+        self.assertEqual(before["trend"], after["trend"])
+        self.assertEqual(before["map"]["all_infra_mapped_total"], 2531)
+        self.assertEqual(after["map"]["all_infra_mapped_total"], 2531)
+        self.assertEqual(before["map"]["infra_layers"], after["map"]["infra_layers"])
+        self.assertEqual(after["headline"]["near_crashes"], 253)
+        self.assertEqual(after["headline"]["selected_infra_mapped_count"], 360)
+        self.assertNotIn("manual_pins", after["map"])
 
 
 if __name__ == "__main__":

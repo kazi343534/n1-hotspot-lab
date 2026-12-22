@@ -339,12 +339,16 @@ files), totals will double-count those years.
 ## Research suite (2015–2026)
 
 **Research** in the top navigation opens a hub and four research modules that
-sit alongside the existing pages. They are read-only over the archive: nothing
-here changes `datasets.json`, a dataset folder, an output CSV or an original
-field, and no existing page or route is replaced. The modules are computed on
-request from each dataset's `outputs/n1_events_clean.csv` and
-`outputs/build.json`, the cached hotspot / land-cover results, the N1
-centreline cache, and two research snapshots under `data/research/`.
+sit alongside the existing pages. They are read-only over the archive and the
+OSM/crash snapshots: nothing here changes `datasets.json`, a dataset folder, an
+output CSV, an original field or the OSM snapshot, and no existing page or
+route is replaced. The one writable layer is the optional Module 4
+manual-infrastructure annotation store, kept in its own JSON file and never
+merged into any count or statistic. The modules are computed on request from
+each dataset's `outputs/n1_events_clean.csv` and `outputs/build.json`, the
+cached hotspot / land-cover results, the N1 centreline cache, and the research
+data under `data/research/` (OSM infrastructure snapshot, matched-control
+snapshot and, for Module 4, the separate manual annotation store).
 
 | Page | API | Module |
 | --- | --- | --- |
@@ -353,6 +357,12 @@ centreline cache, and two research snapshots under `data/research/`.
 | `/research/hotspots-vs-controls` | `/api/research/hotspots-vs-controls` (`district`, `section`, `setting`) | 2 — hotspot sites vs matched non-hotspot N1 controls |
 | `/research/hotspot-trends` | `/api/research/hotspot-trends` (`year`, `status`, `district`, `section`, `only`) | 3 — year-by-year hotspot change and ranking |
 | `/research/infrastructure` | `/api/research/infrastructure` (`year`, `district`, `category`, `hotspot`, `infra`, `threshold`) | 4 — accident type and road-infrastructure associations |
+
+Module 4 also exposes a separate writable annotation API for user-added
+missing infrastructure: `GET`/`POST /api/research/manual-infrastructure` and
+`PATCH`/`DELETE /api/research/manual-infrastructure/<pin_id>`. Records live in
+`data/research/manual_infrastructure.json`, not in the OSM snapshot, and every
+list/create/update/delete response carries `included_in_statistics: false`.
 
 The window is 2015–2026, but a year only has content when a dataset for it has
 been built. The seeded store has 2015–2019; **2020–2026 are shown as explicit
@@ -536,10 +546,58 @@ near-market-500 m 16, 57, 59, 54, 67; near-railway-500 m 0, 2, 1, 0, 0;
 district, category and hotspot filters are), a Leaflet map, and low-coverage
 warnings. The map shows **all 12 infrastructure types at once** in distinct
 colours (2,531 mapped features plus 449 context points = 2,980) with a legend
-below the map carrying a checkbox and clickable count for every type; the
-selected type is highlighted on top, and crash layers sit in the Leaflet layer
-control. **Everything here is
-a spatial association, not a causal effect.** Low-coverage types (U-turns,
+below the map carrying a checkbox and clickable count for every type. All
+vector layers share one Leaflet canvas with a 5 px hit tolerance so thin lines,
+polygon boundaries, rounded markers and crash dots are reliably clickable; the
+selected type is restacked above the crash dots, and crash layers sit in the
+Leaflet layer control.
+
+- **Click any mapped OSM feature** (point, line or polygon) to open a popup with
+  its name — or an explicit `Unnamed <type>` title plus a no-name note when OSM
+  records no name — OSM category, element type/id (merged multipart clusters
+  show `cluster/<id>`), geometry (and member-part count when multipart), merged
+  OSM member count when applicable, OSM tags, alternative names when recorded
+  (for example the Bengali name of Nilkhet Book Market), and representative
+  coordinates. Hovering shows a short tooltip with type, name and OSM element id.
+- **Click any crash dot** for its crash category, year, district,
+  deaths/injuries, distance to the selected infrastructure type, threshold
+  status and place.
+
+Names and popup details are read from the snapshot only and do not change any
+counts. Below the map, the **Manual infrastructure** panel lets you add
+infrastructure that OSM does not map as a **point pin, line or area (polygon)**:
+
+- Choose **Point**, **Line** or **Area** and click **Drop a pin / Draw line /
+  Draw area on map**. For a line or area, click the map to add vertices (for an
+  area, click around the boundary). Double-click the last point, press Enter, or
+  click **Finish line** / **Finish area** to finish; Backspace or **Undo last
+  point** removes the last vertex and Esc cancels. Draft vertices can be dragged
+  to adjust them before finishing.
+- Saved lines and areas use the chosen infrastructure type's colour with a white
+  casing, a dashed body (plus a translucent fill for areas) matching the OSM
+  vector style, with hover tooltips, click popups and a geometry summary. A
+  draggable type-colour handle sits at the line's half-length midpoint or the
+  area's centroid. Point pins remain draggable teardrop markers.
+- Manual features can be edited (type, name, notes), redrawn while preserving
+  the typed type/name/notes until **Save pin**/**Update pin** is pressed, moved
+  by dragging the pin/handle or using **Move** and clicking the map, hidden or
+  shown, and deleted from the list or popup. Reloading the page restores them
+  from the server store.
+- The store is `data/research/manual_infrastructure.json` (schema 2) with
+  `geometry_type` `point|line|polygon` and `coords` as `[[lat, lon], ...]`;
+  legacy lat/lon-only records still load as points. Validation allows at most
+  500 vertices, removes consecutive duplicate points, strips an explicit
+  polygon closing vertex, requires at least 2 distinct points for a line and at
+  least 3 distinct points plus at least 1 m² for a polygon, and rejects missing
+  coordinates. Sending only `lat`/`lon` to PATCH translates every vertex of a
+  line or area server-side; point, polyline midpoint and area-centroid anchors
+  use the same equirectangular formulas in the browser and on the server.
+- **Manual annotations are deliberately excluded from every OSM count, chart,
+  distance index and statistic** (every record and API response carries
+  `included_in_statistics: false`). Adding, moving, editing or deleting them
+  never changes the OSM snapshot counts, legend counts or any statistic.
+
+**Everything here is a spatial association, not a causal effect.** Low-coverage types (U-turns,
 commercial areas, intersections, markets) are flagged because OSM mapping is
 partial; mapped counts are minimum mapped counts, not a complete inventory, and
 OSM mapping completeness cannot be field-verified here.
@@ -613,15 +671,20 @@ hub shows the source status.
 ../n1env/bin/python3 -m unittest tests.test_research -v
 ```
 
-53 `unittest` tests cover the classifier rules and cache safety, clustering,
+72 `unittest` tests cover the classifier rules and cache safety, clustering,
 status rules, N1-only railway-crossing filtering and 100 m dual-carriageway
 merging, U-turn crossover extraction/pairing and comma-address POI name
 matching, synthetic and production control-matching constraints,
 polygon-centroid/representative-point precision and snapshot schema-2 counts
 and geometry grounding, all four module payloads (including the all-type F4
-map layers and crash-to-N1 rail proximity) and filters, the hub, strict
-JSON responses, all five research pages/APIs and the existing
-pages/routes/assets. Pure rule tests always run; production-data tests skip
+map layers, curated feature tags/name variants and crash-to-N1 rail proximity)
+and filters, the hub, strict JSON responses, all five research pages/APIs and
+the existing pages/routes/assets, plus the manual-infrastructure store and API
+(point/line/area create-read-update-delete round-trips, legacy point loading,
+vertex limits, duplicate/closing-vertex normalisation, degenerate geometry
+rejection, server-side translation and anchor consistency, separate-file
+persistence, OSM payload/counts unchanged when manual shapes exist, and the F4
+HTML/JS/CSS hooks). Pure rule tests always run; production-data tests skip
 cleanly when `data/` is absent.
 
 ### Data limitations
@@ -686,6 +749,15 @@ cleanly when `data/` is absent.
   counts; they do not prove that a location is safe or unsafe. F3 tracked-area
   shares use trusted geocoded crashes in both numerator and denominator and
   show the excluded untrusted count.
+- Manual infrastructure points, lines and areas are **unverified user
+  annotations**, not OSM data or field-verified ground truth. They are stored
+  separately in `data/research/manual_infrastructure.json` (at most 2,000
+  records, 500 vertices per geometry) and are excluded from every OSM count,
+  chart, distance index and statistic; adding or deleting them cannot change
+  any OSM snapshot figure. The manual anchor (point, polyline midpoint or
+  area centroid) is a representative location only, and manual shapes do not
+  participate in crash-distance calculations. Because they are runtime data,
+  they are not included in the built datasets or in the OSM snapshot.
 
 ---
 
@@ -732,7 +804,8 @@ n1_hotspot_web/
 ├── satellite_segmentation.py  optional OpenEarthMap land-cover model + CLI
 ├── github_store.py      restore/save dataset zips in a GitHub Release
 ├── research_analysis.py  research suite rules + payloads (modules 1–4, hub)
-├── research_routes.py   read-only research pages + /api/research/* routes
+├── research_routes.py   research pages + /api/research/* routes
+├── research_manual_infra.py  separate manual point/line/area annotation store
 ├── research_osm_fetch.py  Geofabrik OSM PBF → infrastructure snapshot
 ├── research_build_controls.py  matched non-hotspot N1 control sites
 ├── tests/
@@ -748,7 +821,7 @@ n1_hotspot_web/
 ├── data/
 │   ├── datasets.json    dataset index
 │   ├── datasets/        per-dataset source + outputs
-│   ├── research/        OSM infrastructure, matched controls, caches
+│   ├── research/        OSM infrastructure, matched controls, manual store, caches
 │   ├── tile_cache/      downloaded Esri satellite tiles
 │   ├── tmp/             transient uploads
 │   └── app.log

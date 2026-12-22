@@ -15,17 +15,25 @@ APIs
     /api/research/hotspots-vs-controls
     /api/research/hotspot-trends
     /api/research/infrastructure
+    /api/research/manual-infrastructure            (GET, POST)
+    /api/research/manual-infrastructure/<pin_id>   (PATCH, DELETE)
 
 Everything is read-only over the existing built datasets and research
-snapshots; no existing route or template is replaced.
+snapshots; no existing route or template is replaced.  Manual infrastructure
+pins are user annotations kept in their own JSON file and are never merged
+into the OSM snapshot, counts or statistics.
 """
 from __future__ import annotations
 
 import functools
+import logging
+import traceback
+from pathlib import Path
 
 from flask import jsonify, render_template, request
 
 import research_analysis as RA
+import research_manual_infra as RMI
 
 
 def _api_error(fn):
@@ -42,12 +50,35 @@ def _api_error(fn):
     return wrapper
 
 
+def _manual_api(fn):
+    """JSON contract for the manual-pin CRUD endpoints (400/404/500 included)."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            out = fn(*args, **kwargs)
+            payload, status = out if isinstance(out, tuple) else (out, 200)
+            return jsonify(payload), status
+        except RMI.ManualPinError as exc:
+            body = {"error": exc.message}
+            if exc.fields:
+                body["fields"] = exc.fields
+            return jsonify(body), exc.status
+        except Exception as exc:  # keep the JSON contract even on unexpected failures
+            logging.getLogger("n1-research").exception("Manual infrastructure API failed: %s", exc)
+            traceback.print_exc()
+            return jsonify({"error": f"Manual infrastructure store failed: {exc}"}), 500
+    return wrapper
+
+
 def init_research(app, data_dir=None) -> None:
     """Register the research pages and JSON APIs on ``app``."""
     data_dir_str = str(data_dir) if data_dir else None
 
     def bundle() -> dict:
         return RA.get_bundle(data_dir_str)
+
+    base_dir = Path(data_dir_str).expanduser().resolve() if data_dir_str else RA.DATA_DIR
+    manual_store = RMI.ManualPinStore(base_dir / RMI.STORE_REL)
 
     # ------------------------------------------------------------------ pages
     @app.get("/research")
@@ -114,3 +145,24 @@ def init_research(app, data_dir=None) -> None:
             category=args.get("category"), hotspot=args.get("hotspot"),
             infra=args.get("infra"), threshold=args.get("threshold"),
         )
+
+    # ------------------------------------------------- manual infrastructure pins
+    @app.get("/api/research/manual-infrastructure")
+    @_manual_api
+    def api_manual_infra_list():
+        return manual_store.list_payload()
+
+    @app.post("/api/research/manual-infrastructure")
+    @_manual_api
+    def api_manual_infra_create():
+        return manual_store.create(request.get_json(silent=True)), 201
+
+    @app.patch("/api/research/manual-infrastructure/<pin_id>")
+    @_manual_api
+    def api_manual_infra_update(pin_id):
+        return manual_store.update(pin_id, request.get_json(silent=True))
+
+    @app.delete("/api/research/manual-infrastructure/<pin_id>")
+    @_manual_api
+    def api_manual_infra_delete(pin_id):
+        return manual_store.delete(pin_id)

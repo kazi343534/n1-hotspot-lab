@@ -1142,6 +1142,7 @@ def load_infrastructure(data_dir=None) -> dict | None:
                     "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
                     "type": f.get("type"), "subtype": f.get("subtype"),
                     "lat": lat, "lon": lon, "name": f.get("name") or "",
+                    "tags": f.get("tags") if isinstance(f.get("tags"), dict) else {},
                     "geometry_type": gtype, "coords": coords,
                     "parts": part_list,
                     "n_members": int(f.get("n_members") or 1),
@@ -2363,6 +2364,19 @@ def _wilcoxon(diffs) -> dict:
 
 
 # --------------------------------------------------------------------------- Feature 4
+# Curated tags carried in the F4 map payload so clicking any mapped feature can
+# show its name, OSM provenance and basic identifying tags.  They do not change
+# any count or distance statistic.
+_INFRA_MAP_TAG_KEYS = (
+    "ref", "operator", "brand", "highway", "amenity", "landuse", "railway", "barrier",
+    "junction", "public_transport", "building", "shop", "surface", "layer", "lanes",
+    "oneway", "bridge", "toll", "place",
+)
+_INFRA_NAME_VARIANT_KEYS = (
+    "name", "name:en", "name:bn", "alt_name", "old_name", "official_name", "short_name",
+)
+
+
 def _infra_map_feature(f: dict) -> dict:
     """Lightweight map payload for one deduplicated OSM infrastructure feature."""
     gtype = str(f.get("geometry_type") or "point").lower()
@@ -2370,8 +2384,24 @@ def _infra_map_feature(f: dict) -> dict:
         gtype = "point"
     coords = f.get("coords") or [[f["lat"], f["lon"]]]
     parts = f.get("parts")
+    raw_tags = f.get("tags") if isinstance(f.get("tags"), dict) else {}
+    name = str(f.get("name") or "").strip()
+    variants = []
+    for key in _INFRA_NAME_VARIANT_KEYS:
+        val = str(raw_tags.get(key) or "").strip()
+        if val and val != name and val not in variants:
+            variants.append(val)
+    tags = {}
+    for key in _INFRA_MAP_TAG_KEYS:
+        val = raw_tags.get(key)
+        if val is None:
+            continue
+        sval = str(val).strip()
+        if sval:
+            tags[key] = sval[:80]
     feat = {
-        "lat": f["lat"], "lon": f["lon"], "name": f.get("name") or "",
+        "lat": f["lat"], "lon": f["lon"], "name": name,
+        "name_variants": variants, "tags": tags,
         "osm_type": f.get("osm_type"), "osm_id": f.get("osm_id"),
         "subtype": f.get("subtype"), "geometry_type": gtype, "coords": coords,
         "n_members": int(f.get("n_members") or 1),
@@ -2644,6 +2674,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         "Railway level crossings are restricted to mapped railway=level_crossing nodes shared by both an N1 highway way and a railway way; crossings on side, service or yard roads near N1 are excluded, and dual-carriageway N1 crossings within 100 m are merged into one physical crossing.",
         "U-turns combine tagged turning_loop/turning_circle elements with N1 median U-turns mapped as paired one-way *_link crossovers between opposing one-way N1 carriageways (20-120 m links, merged per site); a lone unnamed crossover link is treated as a junction slip and excluded, so unmapped or differently mapped U-turns are not counted.",
         "Features are deduplicated physical items with representative point/line/polygon geometry; distances are exact great-circle point-to-geometry distances (not centroid distances) and don't prove a feature caused or prevented a crash.",
+        "Manual pins added on the map are user annotations stored separately from the OSM snapshot; they are never included in OSM counts, distance indexes, charts or any statistic, and the OSM snapshot stays read-only.",
         "Low-coverage types to read with caution: " + ", ".join(low_cov) + ".",
         "Distances are straight-line, not travel distance along the highway.",
         f"Spatial statistics use trusted geocodes only; {excluded_untrusted + excluded_invalid} crash(es) in this view were excluded "
