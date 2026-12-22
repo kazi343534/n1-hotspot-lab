@@ -3,7 +3,10 @@
   'use strict';
 
   var R = window.N1Research;
-  var state = { data: null, seq: 0, ready: false, group: 'all' };
+  var state = {
+    data: null, seq: 0, ready: false, group: 'all', year: 'all',
+    layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: []
+  };
 
   var GROUP_LABELS = {
     road_geometry: 'Road geometry',
@@ -143,95 +146,356 @@
   }
 
   /* ------------------------------------------------------------- map */
-  function openPair(pairId) {
+  function mapViewFor(p, yearKey) {
+    var m = p.map || {};
+    if (!yearKey || yearKey === 'all') {
+      return {
+        year: null, available: true, state: 'all_built_years', status_note: 'All built years',
+        active_pair_ids: (p.pairs || []).map(function (x) { return x.pair_id; }),
+        active_pair_count: (p.pairs || []).length,
+        ranked_site_count: null,
+        ranked_site_ids: [], matched_site_ids: [], unmatched_site_ids: [], filtered_out_site_ids: [],
+        crash_count: (m.crashes || []).length,
+        hotspots: m.hotspots || [], controls: m.controls || [], links: m.links || [],
+        crashes: m.crashes || [], notes: [], segmentation_note: m.segmentation_note || ''
+      };
+    }
+    var v = (m.year_views || {})[String(yearKey)];
+    if (!v) {
+      return {
+        year: Number(yearKey), available: false, state: 'no_built_dataset', status_note: 'No built dataset',
+        active_pair_ids: [], active_pair_count: 0, ranked_site_count: 0,
+        ranked_site_ids: [], matched_site_ids: [], unmatched_site_ids: [], filtered_out_site_ids: [],
+        crash_count: 0, hotspots: [], controls: [], links: [], crashes: [],
+        notes: ['No built dataset exists for ' + yearKey + '. Nothing is estimated.'], segmentation_note: ''
+      };
+    }
+    var out = {};
+    Object.keys(v).forEach(function (k) { out[k] = v[k]; });
+    out.crashes = v.available
+      ? (m.crashes || []).filter(function (cr) { return Number(cr.year) === Number(yearKey); })
+      : [];
+    return out;
+  }
+
+  function openPair(pairId, yearKey) {
     var p = state.data;
     if (!p) return;
     var pair = find(p.pairs, function (x) { return x.pair_id === pairId; });
     if (!pair) return;
+    var key = (yearKey && String(yearKey) !== 'all') ? String(yearKey) : '';
+    var view = key ? mapViewFor(p, key) : null;
+    var unavailableYear = !!(view && view.available === false);
+    var yHot = null, yCtl = null;
+    if (view && view.available !== false) {
+      yHot = find(view.hotspots || [], function (x) {
+        return x.pair_id === pair.pair_id || x.site_id === pair.hotspot.site_id;
+      });
+      yCtl = find(view.controls || [], function (x) {
+        return x.pair_id === pair.pair_id || x.site_id === pair.control.site_id;
+      });
+    }
     var types = (p.options || {}).infra_types || [];
-    function side(s, isHotspot) {
+    function side(s, isHotspot, ySide) {
       var rg = s.road_geometry || {};
       var sd = s.setting_detail || {};
-      var facts = isHotspot ? (
-        R.popupRow('Status', R.esc(s.status_label || s.status || '—')) +
-        R.popupRow('Latest hotspot', s.latest_rank ? '#' + s.latest_rank + ' · ' + R.fmtNum(s.latest_crashes) + ' crashes' : 'Not ranked') +
-        R.popupRow('Peak hotspot', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—') +
-        R.popupRow('Circle radius', s.radius_m ? R.fmtM(s.radius_m) : '—')
-      ) : (
-        R.popupRow('Matched hotspot', R.esc(s.nearest_hotspot_site_id || '—')) +
-        R.popupRow('Nearest tracked hotspot', R.fmtKm(s.hotspot_min_distance_km, 2)) +
-        R.popupRow('District source', R.titleCase(s.district_source || '—')) +
-        R.popupRow('Distance to pair hotspot', R.fmtKm(s.separation_km, 2))
-      );
-      return '<div class="drawer-side">' +
+      var facts;
+      if (isHotspot) {
+        if (ySide) {
+          facts = R.popupRow('Status (latest built year)', R.esc(s.status_label || s.status || '—')) +
+            R.popupRow(key + ' hotspot rank', ySide.rank ? '#' + ySide.rank + ' · ' + R.fmtNum(ySide.crashes) + ' crashes' : 'Not ranked') +
+            R.popupRow(key + ' hotspot toll', R.fmtNum(ySide.deaths) + ' deaths · ' + R.fmtNum(ySide.injuries) + ' injuries') +
+            R.popupRow('Circle radius (' + key + ')', ySide.radius_m ? R.fmtM(ySide.radius_m) : '—') +
+            R.popupRow('Area crashes 1 km (' + key + ')', R.fmtNum(ySide.area_crashes) + ' · ' + R.fmtNum(ySide.area_deaths) + ' deaths · ' + R.fmtNum(ySide.area_injuries) + ' injuries') +
+            R.popupRow('Peak hotspot (all years)', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—');
+        } else {
+          facts = R.popupRow('Status', R.esc(s.status_label || s.status || '—')) +
+            R.popupRow('Latest hotspot', s.latest_rank ? '#' + s.latest_rank + ' · ' + R.fmtNum(s.latest_crashes) + ' crashes' : 'Not ranked') +
+            R.popupRow('Peak hotspot', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—') +
+            R.popupRow('Circle radius', s.radius_m ? R.fmtM(s.radius_m) : '—');
+        }
+      } else {
+        facts = R.popupRow('Matched hotspot', R.esc(s.nearest_hotspot_site_id || (ySide && ySide.matched_site_id) || '—')) +
+          R.popupRow('Nearest tracked hotspot', R.fmtKm(s.hotspot_min_distance_km, 2)) +
+          R.popupRow('District source', R.titleCase(s.district_source || '—')) +
+          R.popupRow('Distance to pair hotspot', R.fmtKm(s.separation_km, 2));
+        if (ySide) {
+          facts += R.popupRow('Area crashes 1 km (' + key + ')', R.fmtNum(ySide.area_crashes) + ' · ' + R.fmtNum(ySide.area_deaths) + ' deaths · ' + R.fmtNum(ySide.area_injuries) + ' injuries');
+        }
+      }
+      var lc = ySide ? ySide.landcover : s.landcover;
+      var lcTitle = ySide
+        ? (isHotspot ? 'Land cover (year-specific hotspot circle, ' + key + ')' : 'Land cover (latest-matched control — NOT year-specific)')
+        : 'Land cover (circle)';
+      var lcNote = ySide && ySide.landcover_note ? '<p class="muted small">' + R.esc(ySide.landcover_note) + '</p>' : '';
+      var yearClass = (ySide && !isHotspot) ? ' is-control-latest' : '';
+      return '<div class="drawer-side' + yearClass + '">' +
         '<h4><span class="site-dot ' + (isHotspot ? 'is-hot' : 'is-ctl') + '"></span>' + (isHotspot ? 'Hotspot site' : 'Matched control') + ' ' + R.esc(s.site_id) + '</h4>' +
         '<p class="drawer-place">' + R.esc(s.name || '—') + '</p>' +
         '<dl class="fact-list">' +
         facts +
         R.popupRow('District · section · setting', R.esc((pair.district || s.district || '—') + ' · ' + R.titleCase(pair.section || s.section) + ' · ' + R.titleCase(pair.setting || s.setting))) +
-        R.popupRow('Crashes within 1 km (all years)', R.fmtNum(s.area_crashes_all) + ' · ' + R.fmtNum(s.area_deaths_all) + ' deaths · ' + R.fmtNum(s.area_injuries_all) + ' injuries') +
+        R.popupRow('Crashes within 1 km (all built years)', R.fmtNum(s.area_crashes_all) + ' · ' + R.fmtNum(s.area_deaths_all) + ' deaths · ' + R.fmtNum(s.area_injuries_all) + ' injuries') +
         R.popupRow('Road geometry', rg.status === 'ok'
           ? R.fmtNum(rg.curvature_deg_per_km, 1) + '°/km curvature · ' + R.fmtNum(rg.sharp_turns_ge_30deg) + ' sharp turns · ' + R.fmtKm(rg.n1_length_km, 1) + ' N1 in 2 km'
           : R.esc(rg.reason || 'unavailable')) +
         '<div><dt>Infrastructure within 500 m</dt><dd>' + R.infraListHtml(s.infra, 500, types) + '</dd></div>' +
         '<div><dt>Infrastructure within 1 km</dt><dd>' + R.infraListHtml(s.infra, 1000, types) + '</dd></div>' +
         '</dl>' +
-        '<div class="drawer-sub"><h5>Land cover (circle)</h5>' + R.sharesHtml(s.landcover) + '</div>' +
+        '<div class="drawer-sub"><h5>' + R.esc(lcTitle) + '</h5>' + R.sharesHtml(lc) + lcNote + '</div>' +
         '<p class="muted small">Urban/rural proxy: ' + R.fmtNum(sd.poi_500, 0) + ' mapped POI within 500 m ' +
         (sd.poi_breakdown ? '(' + Object.keys(sd.poi_breakdown).filter(function (k) { return sd.poi_breakdown[k]; }).map(function (k) { return R.titleCase(k) + ' ' + sd.poi_breakdown[k]; }).join(', ') + ')' : '') + '</p>' +
         '</div>';
     }
     var h = pair.hotspot, c = pair.control;
-    var body = '<div class="pair-drawer-head">' +
+    var yearNotice = '';
+    if (key) {
+      yearNotice = unavailableYear
+        ? R.notice('warn', '<strong>No built dataset covers ' + R.esc(key) + '.</strong> Hotspot, control and crash layers are empty for this year; nothing is estimated.')
+        : R.notice('info', '<strong>' + R.esc(key) + ' map year.</strong> Hotspot rank, crashes, area counts and hotspot land cover are year-specific. Control land cover is the latest-matched segmentation and is <strong>not year-specific</strong>.');
+    }
+    var body = yearNotice + '<div class="pair-drawer-head">' +
       R.popupRow('Pair', R.esc(pair.pair_id) + ' · ' + R.fmtKm(pair.separation_km, 2) + ' apart') +
       R.popupRow('Stratum', R.esc(pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting))) +
       '</div>' +
-      '<div class="pair-drawer-grid">' + side(h, true) + side(c, false) + '</div>';
+      '<div class="pair-drawer-grid">' + side(h, true, yHot) + side(c, false, yCtl) + '</div>';
     R.openDrawer({
-      kicker: 'Matched pair ' + pair.pair_id,
+      kicker: 'Matched pair ' + pair.pair_id + (key ? ' · ' + key + (unavailableYear ? ' (no built dataset)' : ' map year') : ''),
       title: (h.name || h.site_id) + ' vs ' + (c.name || c.site_id),
       subtitle: pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting),
       html: body
     });
   }
 
-  function renderMap(p) {
-    var reg = R.getMap('compareMap');
+  function teardownCompareInfra(reg) {
     if (!reg) return;
+    (state.infraGroups || []).forEach(function (g) {
+      if (reg.map.hasLayer(g)) reg.map.removeLayer(g);
+    });
+    state.infraGroups = [];
+    state.infraGroupMap = {};
+  }
+
+  function restackCompareMap(reg) {
+    if (!reg || !reg.map) return;
+    R.restackVectorLayers(reg, (state.infraGroups || []).concat(state.mapOrderLayers || []));
+  }
+
+  function renderMapYearBar(p) {
+    R.mapYearBar(el('compareMapYearBar'), {
+      years: (p.map || {}).year_catalog || [],
+      active: state.year || 'all',
+      includeAll: true,
+      allLabel: 'All built years',
+      onPick: function (val) {
+        state.year = val || 'all';
+        renderMap(p);
+      }
+    });
+  }
+
+  function renderYearSummary(p, view) {
+    var wrap = el('compareYearSummary');
+    var note = el('compareMapYearNote');
+    if (!wrap) return;
+    var isAll = state.year === 'all';
+    var missing = view.available === false;
+    var h = p.headline || {};
     var m = p.map || {};
-    var layers = {};
+    var yLabel = isAll ? 'All built years' : String(view.year);
+    var statusLabel = missing ? 'No built dataset' : 'Built dataset';
+    function stat(label, value) {
+      return '<span class="map-year-stat"><em>' + R.esc(label) + '</em><b>' + R.esc(value) + '</b></span>';
+    }
+    var html = '<div class="map-year-summary-body' + (missing ? ' is-missing' : '') + '">' +
+      '<div class="map-year-summary-head"><span class="eyebrow">Map view</span>' +
+      '<strong>' + R.esc(yLabel) + '</strong>' +
+      '<span class="map-year-status ' + (missing ? 'is-missing' : 'is-built') + '">' + R.esc(statusLabel) + '</span></div>';
+    if (isAll) {
+      html += '<div class="map-year-stats">' +
+        stat('Matched pairs', (p.pairs || []).length) +
+        stat('Hotspot sites', (m.hotspots || []).length) +
+        stat('Matched controls', (m.controls || []).length) +
+        stat('Trusted crashes in view', (m.crashes || []).length) +
+        '</div>' +
+        '<p class="map-year-caveat">Default view keeps all ' + (p.pairs || []).length +
+        ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (2015–2019). ' +
+        'Choose a year above to see that year\'s ranked hotspots, active pairs, crash dots and year-specific hotspot land cover. ' +
+        'Control land cover was segmented once using the matched hotspot\'s latest radius and imagery year, so it is not year-specific.</p>';
+    } else if (!missing) {
+      html += '<div class="map-year-stats">' +
+        stat('Active matched pairs', view.active_pair_count) +
+        stat('Ranked hotspot sites', view.ranked_site_count) +
+        stat('Unmatched ranked sites', (view.unmatched_site_ids || []).length) +
+        stat('Trusted crashes in view', view.crash_count) +
+        '</div>';
+      if ((view.unmatched_site_ids || []).length) {
+        html += '<p class="map-year-caveat"><strong>Ranked but unmatched (no control):</strong> ' +
+          R.esc(view.unmatched_site_ids.join(', ')) + '. These sites are counted as ranked sites for ' + R.esc(view.year) +
+          ' but are not paired on the map.</p>';
+      }
+      if ((view.filtered_out_site_ids || []).length) {
+        html += '<p class="map-year-caveat">' + R.esc(view.filtered_out_site_ids.length) + ' ranked site(s) for ' +
+          R.esc(view.year) + ' are excluded by the current district / section / setting filters.</p>';
+      }
+      html += '<p class="map-year-caveat">' + R.esc(view.segmentation_note || m.segmentation_note || '') + '</p>';
+      if ((view.notes || []).length) {
+        html += '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>';
+      }
+    } else {
+      html += '<div class="map-year-stats">' +
+        stat('Active matched pairs', 0) + stat('Ranked hotspot sites', 0) + stat('Trusted crashes in view', 0) +
+        '</div>' +
+        '<p class="map-year-caveat map-year-caveat-strong">No built crash dataset covers ' + R.esc(view.year) +
+        '. Hotspot, control, link and crash map layers are empty; nothing is interpolated or estimated. ' +
+        'The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.</p>' +
+        ((view.notes || []).length ? '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>' : '');
+    }
+    html += '</div>';
+    wrap.innerHTML = html;
+    if (note) {
+      if (isAll) {
+        note.textContent = 'All built years (2015–2019): ' + (p.pairs || []).length + ' matched pairs and ' +
+          (m.crashes || []).length + ' trusted crashes. Year chips switch the map only; filters and statistical tables stay unchanged.';
+      } else if (missing) {
+        note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. Mapped OSM infrastructure remains visible.';
+      } else {
+        note.textContent = view.year + ' built dataset: ' + view.active_pair_count + ' active matched pair(s), ' +
+          view.ranked_site_count + ' ranked hotspot site(s) and ' + view.crash_count + ' trusted crash(es) in view.';
+      }
+    }
+  }
+
+  function renderMapLegend(p, view) {
+    var wrap = el('compareMapLegend');
+    if (!wrap) return;
+    var missing = view.available === false;
+    var footer = '';
+    if (missing) {
+      footer += '<span class="legend-item muted">No hotspot, control, link or crash layers for ' + R.esc(view.year) + ' (no built dataset)</span>';
+    } else {
+      footer += '<span class="legend-item"><i style="background:#e2542c;border-radius:50%"></i>Hotspot site</span>' +
+        '<span class="legend-item"><i style="background:#146b5e;border-radius:50%"></i>Matched control</span>' +
+        '<span class="legend-item"><i style="background:#8a7c64;border-radius:0;height:2px"></i>Pair link</span>' +
+        '<span class="legend-item"><i style="background:#e2542c;border-radius:50%;opacity:.62"></i>Crash in hotspot circle</span>' +
+        '<span class="legend-item"><i style="background:#7c8580;border-radius:50%;opacity:.55"></i>Other trusted crash</span>';
+    }
+    footer += '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage · OSM infrastructure is not year-specific</span>';
+    R.renderInfraLegend({
+      wrap: wrap,
+      layers: (p.map || {}).infra_layers || [],
+      layerOn: state.layerOn,
+      prefix: 'compareInfraLayer_',
+      note: 'All 12 mapped OSM infrastructure types are drawn with real point/line/polygon geometry in every map year. Tick to show/hide a type; click any mapped feature for its name and OSM details.',
+      footerHtml: footer,
+      onToggle: function (key, on) {
+        var reg = R.getMap('compareMap');
+        var grp = state.infraGroupMap[key];
+        if (!reg || !grp) return;
+        if (on) { reg.map.addLayer(grp); }
+        else if (reg.map.hasLayer(grp)) reg.map.removeLayer(grp);
+        restackCompareMap(reg);
+      }
+    });
+  }
+
+  function renderSidePairs(p, view) {
+    var list = el('pairList');
+    if (!list) return;
+    var isAll = state.year === 'all';
+    var missing = view.available === false;
+    var active = view.active_pair_ids || [];
+    var pairs = isAll ? (p.pairs || []) : (p.pairs || []).filter(function (pr) {
+      return active.indexOf(pr.pair_id) >= 0;
+    });
+    var title = el('pairListTitle');
+    var note = el('pairListNote');
+    if (title) {
+      title.textContent = isAll
+        ? pairs.length + ' matched pair' + (pairs.length === 1 ? '' : 's')
+        : missing
+          ? 'No matched pairs in ' + view.year
+          : pairs.length + ' active pair' + (pairs.length === 1 ? '' : 's') + ' in ' + view.year;
+    }
+    if (note) {
+      note.textContent = isAll
+        ? 'Click a pair to open both site profiles.'
+        : missing
+          ? 'No built dataset exists for ' + view.year + ' — nothing is estimated.'
+          : 'Active pairs are those whose hotspot site was ranked in ' + view.year + '. Control land cover stays latest-matched (not year-specific).';
+    }
+    if (missing) {
+      list.innerHTML = '<li class="muted small">No built dataset for ' + R.esc(view.year) + ' — no hotspot or control pairs exist.</li>';
+      return;
+    }
+    var yearAttr = isAll ? '' : String(view.year);
+    list.innerHTML = pairs.length ? pairs.map(function (pr) {
+      var hs = pr.hotspot, ct = pr.control;
+      var extra = '';
+      if (!isAll) {
+        var hy = find(view.hotspots || [], function (h) { return h.pair_id === pr.pair_id; });
+        if (hy) extra = ' · #' + R.esc(hy.rank) + ' · ' + R.fmtNum(hy.crashes) + ' crashes';
+      }
+      return '<li><button type="button" class="pair-item" data-pair="' + R.esc(pr.pair_id) + '" data-year="' + R.esc(yearAttr) + '">' +
+        '<span class="pair-badge">' + R.esc(pr.pair_id) + '</span>' +
+        '<span class="pair-copy"><strong>' + R.esc(hs.site_id + ' ' + (hs.name || '')) + '</strong>' +
+        '<span>vs ' + R.esc(ct.site_id + ' ' + (ct.name || '')) + '</span>' +
+        '<em>' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + ' · ' + R.fmtKm(pr.separation_km, 2) + ' apart' + extra + '</em></span>' +
+        '<span class="pair-arrow" aria-hidden="true">→</span></button></li>';
+    }).join('') : '<li class="muted small">No matched pairs in this view' + (isAll ? '.' : ' for ' + R.esc(view.year) + '.') + '</li>';
+  }
+
+  function renderMap(p) {
+    renderMapYearBar(p);
+    var reg = R.getMap('compareMap');
+    var view = mapViewFor(p, state.year);
+    if (!reg) {
+      renderYearSummary(p, view);
+      renderSidePairs(p, view);
+      return;
+    }
+    var m = p.map || {};
+    teardownCompareInfra(reg);
+    var overlay = R.buildInfraOverlay(reg, m.infra_layers || [], state.layerOn);
+    state.infraGroups = overlay.groups;
+    state.infraGroupMap = overlay.groupMap;
+    var renderer = overlay.renderer;
+    var pairYearKey = (state.year && state.year !== 'all') ? String(state.year) : '';
+
     var hots = L.layerGroup();
     var ctls = L.layerGroup();
     var links = L.layerGroup();
     var crashes = L.layerGroup();
 
-    (m.links || []).forEach(function (lk) {
+    (view.links || []).forEach(function (lk) {
       var line = L.polyline([[lk.h_lat, lk.h_lon], [lk.c_lat, lk.c_lon]], {
-        color: '#8a7c64', weight: 1.3, opacity: .55, dashArray: '4 5'
+        renderer: renderer, color: '#8a7c64', weight: 1.3, opacity: .55, dashArray: '4 5'
       });
       line.bindTooltip(R.esc(lk.pair_id + ' · ' + lk.separation_km + ' km'));
       links.addLayer(line);
     });
-    (m.controls || []).forEach(function (c) {
+    (view.controls || []).forEach(function (c) {
       var mk = L.circleMarker([c.lat, c.lon], {
-        radius: 7, color: '#ffffff', weight: 2, fillColor: '#146b5e', fillOpacity: .95
+        renderer: renderer, radius: 7, color: '#ffffff', weight: 2, fillColor: '#146b5e', fillOpacity: .95
       });
-      mk.bindTooltip(R.esc(c.site_id + ' · ' + c.name), { direction: 'top' });
-      mk.on('click', function () { openPair(c.pair_id); });
+      mk.bindTooltip(R.esc(c.site_id + ' · ' + (c.name || '') + (c.pair_id ? ' · pair ' + c.pair_id : '')), { direction: 'top' });
+      mk.on('click', function () { openPair(c.pair_id, pairYearKey); });
       ctls.addLayer(mk);
     });
-    (m.hotspots || []).forEach(function (h) {
+    (view.hotspots || []).forEach(function (h) {
       var mk = L.circleMarker([h.lat, h.lon], {
-        radius: 7, color: '#ffffff', weight: 2, fillColor: '#e2542c', fillOpacity: .95
+        renderer: renderer, radius: 7, color: '#ffffff', weight: 2, fillColor: '#e2542c', fillOpacity: .95
       });
-      mk.bindTooltip(R.esc(h.site_id + ' · ' + h.name), { direction: 'top' });
-      mk.on('click', function () { openPair(h.pair_id); });
+      var tip = h.site_id + ' · ' + (h.name || '');
+      if (h.rank !== null && h.rank !== undefined) tip += ' · #' + h.rank + ' · ' + R.fmtNum(h.crashes) + ' crashes';
+      mk.bindTooltip(R.esc(tip), { direction: 'top' });
+      mk.on('click', function () { openPair(h.pair_id, pairYearKey); });
       hots.addLayer(mk);
     });
-    (m.crashes || []).forEach(function (cr) {
+    (view.crashes || []).forEach(function (cr) {
       var inside = cr.in_hotspot;
       var dot = L.circleMarker([cr.lat, cr.lon], {
-        radius: inside ? 3.2 : 2.6, stroke: false,
+        renderer: renderer, radius: inside ? 3.2 : 2.6, stroke: false,
         fillColor: inside ? '#e2542c' : '#7c8580', fillOpacity: inside ? .62 : .42
       });
       dot.bindPopup('<div class="research-popup">' +
@@ -243,35 +507,30 @@
       crashes.addLayer(dot);
     });
 
-    layers['Hotspot sites'] = hots;
-    layers['Matched controls'] = ctls;
-    layers['Pair links'] = links;
-    layers['Crash dots'] = crashes;
+    var layers = {
+      'Hotspot sites': hots,
+      'Matched controls': ctls,
+      'Pair links': links,
+      'Crash dots': crashes
+    };
     R.setMapLayers(reg, layers, ['Hotspot sites', 'Matched controls', 'Pair links', 'Crash dots']);
+    state.mapOrderLayers = [links, crashes, ctls, hots];
+    restackCompareMap(reg);
 
     var coords = [];
-    (m.hotspots || []).forEach(function (h) { coords.push([h.lat, h.lon]); });
-    (m.controls || []).forEach(function (c) { coords.push([c.lat, c.lon]); });
+    (view.hotspots || []).forEach(function (h) { coords.push([h.lat, h.lon]); });
+    (view.controls || []).forEach(function (c) { coords.push([c.lat, c.lon]); });
     if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+    else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
+    else reg.map.setView([23.4, 90.9], 8);
 
-    // side pair list
-    var list = el('pairList');
-    var pairs = p.pairs || [];
-    if (el('pairListTitle')) el('pairListTitle').textContent = pairs.length + ' matched pair' + (pairs.length === 1 ? '' : 's');
-    if (el('pairListNote')) el('pairListNote').textContent = 'Click a pair to open both site profiles.';
-    list.innerHTML = pairs.length ? pairs.map(function (pr) {
-      var hs = pr.hotspot, ct = pr.control;
-      return '<li><button type="button" class="pair-item" data-pair="' + R.esc(pr.pair_id) + '">' +
-        '<span class="pair-badge">' + R.esc(pr.pair_id) + '</span>' +
-        '<span class="pair-copy"><strong>' + R.esc(hs.site_id + ' ' + (hs.name || '')) + '</strong>' +
-        '<span>vs ' + R.esc(ct.site_id + ' ' + (ct.name || '')) + '</span>' +
-        '<em>' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + ' · ' + R.fmtKm(pr.separation_km, 2) + ' apart</em></span>' +
-        '<span class="pair-arrow" aria-hidden="true">→</span></button></li>';
-    }).join('') : '<li class="muted small">No matched pairs in this view.</li>';
+    renderYearSummary(p, view);
+    renderSidePairs(p, view);
+    renderMapLegend(p, view);
   }
   document.addEventListener('click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('.pair-item') : null;
-    if (btn) openPair(btn.dataset.pair);
+    if (btn) openPair(btn.dataset.pair, btn.dataset.year || '');
   });
 
   /* ---------------------------------------------------------- charts */
@@ -666,6 +925,7 @@
 
   function load() {
     var seq = ++state.seq;
+    state.year = 'all';
     var loading = el('compareLoading');
     var errEl = el('compareError');
     var content = el('compareContent');

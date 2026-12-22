@@ -2230,6 +2230,8 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
     if _selected_year_missing(bundle, focus_year) and focus_year is not None:
         notes.insert(0, f"No built dataset covers {focus_year}. The yearly ranking for that year is empty; status still refers to the latest available year ({latest_year}).")
 
+    infra_layers, all_infra_mapped_total = _bundle_infra_layers(bundle)
+
     return {
         "module": "hotspot_trends",
         "meta": _crumb_meta(bundle, {"generated_at": bundle.get("generated_at")}),
@@ -2286,6 +2288,10 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
                         "counts": tracked_cats[c["key"]]} for c in CATEGORY_DEFS],
             "site_ids": [s["id"] for s in sites],
             "note": "Unique trusted crashes within 1 km of any site in the current filter (year filter not applied).",
+        },
+        "map": {
+            "infra_layers": infra_layers,
+            "all_infra_mapped_total": all_infra_mapped_total,
         },
         "notes": notes,
     }
@@ -2411,6 +2417,47 @@ def _infra_map_feature(f: dict) -> dict:
     return feat
 
 
+def _infra_mapped_counts(infra_data: dict) -> dict:
+    """Physical mapped feature count per infrastructure type (deduplicated)."""
+    if infra_data.get("status") != "ok":
+        return {}
+    indexes = infra_data.get("indexes") or {}
+    if indexes:
+        return {t: int(len(indexes.get(t, []))) for t in INFRA_KEYS}
+    features_by_type = infra_data.get("features_by_type") or {}
+    return {t: int(len(features_by_type.get(t, []))) for t in INFRA_KEYS}
+
+
+def _infra_layers_payload(infra_data: dict, mapped_counts: dict | None = None) -> tuple[list[dict], int]:
+    """All 12 mapped OSM infrastructure layers with real geometry + popup details.
+
+    Shared by F4, F2 and F3 so every research map draws the same 12 clickable
+    infrastructure types from the read-only OSM snapshot.  Adding popup details
+    never changes any count or distance statistic.
+    """
+    if mapped_counts is None:
+        mapped_counts = _infra_mapped_counts(infra_data)
+    features_by_type = infra_data.get("features_by_type") or {}
+    layers = []
+    for t in INFRA_TYPES:
+        key = t["key"]
+        layers.append({
+            "key": key, "label": t["label"], "short": t["short"],
+            "color": INFRA_COLORS[key], "low_coverage": key in LOW_COVERAGE_TYPES,
+            "mapped_count": int(mapped_counts.get(key, 0)),
+            "features": [_infra_map_feature(f) for f in features_by_type.get(key, [])],
+        })
+    total = sum(int(v) for v in mapped_counts.values())
+    return layers, total
+
+
+def _bundle_infra_layers(bundle: dict) -> tuple[list[dict], int]:
+    infra_data = bundle.get("infra") or {}
+    if infra_data.get("status") != "ok":
+        return [], 0
+    return _infra_layers_payload(infra_data, _infra_mapped_counts(infra_data))
+
+
 def payload_infrastructure(bundle: dict, year=None, district=None, category=None,
                            hotspot=None, infra=None, threshold=None) -> dict:
     """Accident-type and road-infrastructure spatial-association module.
@@ -2440,8 +2487,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
     excluded_invalid = int((view["trusted"] & ~view["spatial_ok"]).sum()) if n_view else 0
 
     catalog = year_catalog(bundle)
-    mapped_counts = {t: int(len((infra_data.get("indexes") or {}).get(t, [])))
-                     for t in INFRA_KEYS} if infra_data.get("status") == "ok" else {}
+    mapped_counts = _infra_mapped_counts(infra_data)
     raw_mapped_counts = {t: int((infra_data.get("raw_counts_by_type") or {}).get(t, 0))
                          for t in INFRA_KEYS} if infra_data.get("raw_counts_by_type") else {}
     options = {
@@ -2652,16 +2698,7 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         })
     features_by_type = infra_data.get("features_by_type") or {}
     selected_features = [_infra_map_feature(f) for f in features_by_type.get(infra_sel, [])]
-    infra_layers = []
-    for t in INFRA_TYPES:
-        key = t["key"]
-        infra_layers.append({
-            "key": key, "label": t["label"], "short": t["short"],
-            "color": INFRA_COLORS[key], "low_coverage": key in LOW_COVERAGE_TYPES,
-            "mapped_count": mapped_counts.get(key, 0),
-            "features": [_infra_map_feature(f) for f in features_by_type.get(key, [])],
-        })
-    all_infra_mapped_total = sum(int(v) for v in mapped_counts.values())
+    infra_layers, all_infra_mapped_total = _infra_layers_payload(infra_data, mapped_counts)
 
     low_cov = [f"{INFRA_BY_KEY[k]['short']} ({mapped_counts.get(k, 0)} mapped)" for k in
                ("uturn", "commercial_area", "intersection", "market")]
@@ -2957,6 +2994,49 @@ def _crash_level_compare(events: pd.DataFrame, district_sel: str, section_sel: s
     }
 
 
+_F2_SEGMENTATION_NOTE = (
+    "Hotspot land-cover shares in a year view come from that ranked year's hotspot segmentation row "
+    "(members[year].seg), so they are year-specific. Matched controls were segmented once with the matched "
+    "hotspot's latest circle radius and imagery year; control land cover in every year view is that same "
+    "latest-matched value, is not year-specific, and appears only in years when the hotspot site was ranked."
+)
+
+
+def _f2_year_hotspot_landcover(member: dict, site_id: str, year: int) -> dict:
+    seg = member.get("seg") or None
+    lc = dict(landcover_from_seg(
+        seg, member.get("radius_m"), scope="hotspot radius",
+        fallback_reason=f"No land-cover segmentation row for {site_id} in {year}.",
+    ))
+    lc["year"] = int(year)
+    lc["hotspot_rank"] = int(member["rank"]) if member.get("rank") is not None else None
+    lc["year_specific"] = True
+    lc["segmentation_source"] = "hotspot_member_year_seg"
+    if lc.get("status") == "ok":
+        lc["note"] = (
+            f"Year-specific segmentation for the {year} ranked hotspot circle "
+            f"(imagery year {lc.get('imagery_year') or '—'}, radius {lc.get('radius_m') or '—'} m)."
+        )
+    else:
+        lc["note"] = "No year-specific segmentation row for this ranked year; shares are not estimated."
+    return lc
+
+
+def _f2_control_landcover_payload(raw) -> dict:
+    lc = dict(raw) if isinstance(raw, dict) else {
+        "status": "unavailable", "reason": "No control-site land cover.",
+    }
+    lc["control_segmentation"] = True
+    lc["year_specific"] = False
+    lc["segmentation_source"] = "control_singleton_latest_matched"
+    lc["note"] = (
+        "Latest-matched control segmentation (imagery year "
+        f"{lc.get('imagery_year') or '—'}, radius {lc.get('radius_m') or '—'} m) reused from the matched "
+        "hotspot's latest circle; NOT segmented for this specific year and not year-specific."
+    )
+    return lc
+
+
 def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=None) -> dict:
     """Feature 2 — hotspot sites vs matched non-hotspot N1 control sites."""
     events = bundle["events"]
@@ -2964,16 +3044,44 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
     controls = bundle.get("controls") or {}
     sites = bundle.get("sites") or []
     available_years = bundle.get("available_years") or []
+    missing_years = bundle.get("missing_years") or [y for y in YEARS if y not in set(available_years)]
     latest_year = bundle.get("latest_year")
     district_sel = str(district) if district not in (None, "", "all") else "all"
     section_sel = section if section in SECTION_LABELS else "all"
     setting_sel = setting if setting in ("urban", "rural") else "all"
     base_filters = {"district": district_sel, "section": section_sel, "setting": setting_sel}
+    catalog = year_catalog(bundle)
+    infra_layers, all_infra_mapped_total = _bundle_infra_layers(bundle)
 
     crash_level = _crash_level_compare(events, district_sel, section_sel)
 
     if controls.get("status") != "ok" or not controls.get("sites"):
         reason = controls.get("reason") or "Matched control sites are unavailable."
+        fallback_crashes = [{
+            "lat": round(float(r["latitude"]), 6), "lon": round(float(r["longitude"]), 6),
+            "in_hotspot": bool(r["in_hotspot"]), "category": r["category"],
+            "year": int(r["year"]), "deaths": int(r["deaths"]),
+        } for _, r in (events[events["spatial_ok"]].iterrows() if not events.empty else [])]
+        fallback_year_counts = Counter(int(cr["year"]) for cr in fallback_crashes)
+        fallback_views = {}
+        avail_set = set(available_years)
+        for y in YEARS:
+            has = y in avail_set
+            fallback_views[str(y)] = {
+                "year": y, "available": has,
+                "state": "built" if has else "no_built_dataset",
+                "status_note": "Built dataset" if has else "No built dataset",
+                "active_pair_ids": [], "active_pair_count": 0,
+                "ranked_site_count": 0, "ranked_site_ids": [],
+                "matched_site_ids": [], "unmatched_site_ids": [], "filtered_out_site_ids": [],
+                "crash_count": int(fallback_year_counts.get(y, 0)) if has else 0,
+                "hotspots": [], "controls": [], "links": [],
+                "segmentation_note": _F2_SEGMENTATION_NOTE,
+                "notes": ([reason] if has else [
+                    f"No built crash dataset exists for {y}. Hotspot, control, link and crash layers are empty and nothing is estimated.",
+                    "The 12 mapped OSM infrastructure layers still show the dated snapshot; OSM infrastructure is not year-specific.",
+                ]),
+            }
         return {
             "module": "hotspot_controls", "available": False, "reason": reason,
             "meta": _crumb_meta(bundle, {"generated_at": bundle.get("generated_at")}),
@@ -2991,12 +3099,16 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
             "crash_level": crash_level,
             "pairs": [], "comparisons": [], "unavailable_metrics": UNAVAILABLE_COMPARISONS,
             "strata": {"by_district": [], "by_section": [], "by_setting": []},
-            "map": {"hotspots": [], "controls": [], "links": [],
-                    "crashes": [{
-                        "lat": round(float(r["latitude"]), 6), "lon": round(float(r["longitude"]), 6),
-                        "in_hotspot": bool(r["in_hotspot"]), "category": r["category"],
-                        "year": int(r["year"]), "deaths": int(r["deaths"]),
-                    } for _, r in (events[events["spatial_ok"]].iterrows() if not events.empty else [])]},
+            "map": {
+                "hotspots": [], "controls": [], "links": [], "crashes": fallback_crashes,
+                "infra_layers": infra_layers,
+                "all_infra_mapped_total": all_infra_mapped_total,
+                "year_catalog": catalog,
+                "year_views": fallback_views,
+                "available_years": available_years,
+                "missing_years": missing_years,
+                "segmentation_note": _F2_SEGMENTATION_NOTE,
+            },
             "controls_meta": {"status": "unavailable", "reason": reason},
             "notes": [reason,
                       "Run research_build_controls.py to generate data/research/control_sites.json for the matched comparison.",
@@ -3014,15 +3126,29 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
     if control_sites and len(trusted):
         d = haversine_matrix_km([c["lat"] for c in control_sites], [c["lon"] for c in control_sites],
                                 trusted["latitude"].values, trusted["longitude"].values)
+        tr_years = trusted["year"].to_numpy(dtype=int) if len(trusted) else np.zeros(0, dtype=int)
+        tr_deaths = trusted["deaths"].to_numpy() if len(trusted) else np.zeros(0)
+        tr_injuries = trusted["injuries"].to_numpy() if len(trusted) else np.zeros(0)
+        years_control = sorted(set(int(y) for y in available_years) | set(int(y) for y in pd.unique(tr_years)))
         for i, c in enumerate(control_sites):
             m = d[i] <= SITE_AREA_RADIUS_KM
             sub = trusted[m]
             ly = sub[sub["year"] == latest_year] if latest_year is not None else sub.iloc[0:0]
+            area_by_year = {}
+            for y in years_control:
+                ym = m & (tr_years == y)
+                area_by_year[str(y)] = {
+                    "crashes": int(ym.sum()),
+                    "deaths": int(tr_deaths[ym].sum()),
+                    "injuries": int(tr_injuries[ym].sum()),
+                    "fatal_crashes": int((tr_deaths[ym] > 0).sum()),
+                }
             control_area[c["site_id"]] = {
                 "area_crashes_all": int(len(sub)),
                 "area_deaths_all": int(sub["deaths"].sum()) if len(sub) else 0,
                 "area_injuries_all": int(sub["injuries"].sum()) if len(sub) else 0,
                 "area_crashes_latest": int(len(ly)),
+                "area_by_year": area_by_year,
             }
 
     pairs = []
@@ -3048,7 +3174,8 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
             agg["injuries"] += int(a.get("injuries", 0))
         sep = haversine_km(s["lat"], s["lon"], c["lat"], c["lon"])
         ca = control_area.get(c["site_id"], {"area_crashes_all": 0, "area_deaths_all": 0,
-                                             "area_injuries_all": 0, "area_crashes_latest": 0})
+                                             "area_injuries_all": 0, "area_crashes_latest": 0,
+                                             "area_by_year": {}})
         lc_h = s.get("landcover") or {"status": "unavailable", "reason": "No land-cover segmentation row for this site."}
         lc_c = c.get("landcover") or {"status": "unavailable", "reason": "No control-site land cover."}
         pairs.append({
@@ -3078,6 +3205,7 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
                 "nearest_hotspot_site_id": c.get("nearest_hotspot_site_id"),
                 "area_crashes_all": ca["area_crashes_all"], "area_deaths_all": ca["area_deaths_all"],
                 "area_injuries_all": ca["area_injuries_all"], "area_crashes_latest": ca["area_crashes_latest"],
+                "area_by_year": ca.get("area_by_year", {}),
                 "road_geometry": c.get("road_geometry") or {},
                 "infra": c.get("infra"),
                 "landcover": lc_c, "landcover_year": (lc_c.get("imagery_year") if isinstance(lc_c, dict) else None),
@@ -3334,6 +3462,133 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
                         "A candidate is never relabelled to the hotspot's district when Nominatim says otherwise.")
     if not pairs:
         notes.insert(0, "No matched pairs satisfy the current filters.")
+    notes.append(
+        "The map offers year-by-year views for 2015–2026. Built years (2015–2019) show only trusted crashes "
+        "and ranked hotspots from that year; unmatched ranked sites are listed but not paired. Missing years "
+        "(2020–2026) have no built dataset, so hotspot, control, link and crash layers are empty and nothing "
+        "is estimated. The 12 mapped OSM infrastructure layers are shown in every view from the dated snapshot."
+    )
+
+    pair_by_site = {p["hotspot"]["site_id"]: p for p in pairs}
+    avail_set = set(int(y) for y in available_years)
+
+    def _site_in_filters(s):
+        p_district = s.get("district") or "Unspecified"
+        p_section = s.get("section") or "unknown"
+        p_setting = s.get("setting") or "unknown"
+        if district_sel != "all" and p_district != district_sel:
+            return False
+        if section_sel != "all" and p_section != section_sel:
+            return False
+        if setting_sel != "all" and p_setting != setting_sel:
+            return False
+        return True
+
+    crash_year_counts = Counter(int(cr["year"]) for cr in map_crashes)
+    year_views = {}
+    for y in YEARS:
+        if y not in avail_set:
+            year_views[str(y)] = {
+                "year": y, "available": False, "state": "no_built_dataset",
+                "status_note": "No built dataset",
+                "active_pair_ids": [], "active_pair_count": 0,
+                "ranked_site_count": 0, "ranked_site_ids": [],
+                "matched_site_ids": [], "unmatched_site_ids": [], "filtered_out_site_ids": [],
+                "crash_count": 0, "hotspots": [], "controls": [], "links": [],
+                "segmentation_note": _F2_SEGMENTATION_NOTE,
+                "notes": [
+                    f"No built crash dataset exists for {y}. Hotspot, control, link and crash layers are empty and nothing is estimated.",
+                    "The 12 mapped OSM infrastructure layers still show the dated snapshot; OSM infrastructure is not year-specific.",
+                ],
+            }
+            continue
+        ranked_all = [s for s in sites if str(y) in (s.get("members") or {})]
+        filtered_out_ids = [s["id"] for s in ranked_all if not _site_in_filters(s)]
+        ranked_sites = [s for s in ranked_all if _site_in_filters(s)]
+        active_pairs = [p for p in pairs
+                        if str(y) in ((site_by_id.get(p["hotspot"]["site_id"]) or {}).get("members") or {})]
+        active_pair_ids = [p["pair_id"] for p in active_pairs]
+        matched_ids = [p["hotspot"]["site_id"] for p in active_pairs]
+        unmatched_ids = [s["id"] for s in ranked_sites if s["id"] not in pair_by_site]
+        y_hotspots = []
+        y_controls = []
+        y_links = []
+        for p in active_pairs:
+            h = p["hotspot"]
+            c = p["control"]
+            s = site_by_id.get(h["site_id"]) or {}
+            member = (s.get("members") or {}).get(str(y)) or {}
+            lc_h = _f2_year_hotspot_landcover(member, s.get("id") or h["site_id"], y)
+            area_h = (s.get("area_by_year") or {}).get(str(y)) or {}
+            radius_raw = member.get("radius_m")
+            y_hotspots.append({
+                "year": y, "site_id": h["site_id"], "pair_id": p["pair_id"],
+                "name": s.get("name") or h.get("name"),
+                "lat": h["lat"], "lon": h["lon"],
+                "district": p["district"], "section": p["section"], "setting": p["setting"],
+                "rank": int(member["rank"]) if member.get("rank") is not None else None,
+                "crashes": int(member.get("crashes") or 0),
+                "deaths": int(member.get("deaths") or 0),
+                "injuries": int(member.get("injuries") or 0),
+                "severity": round(float(member.get("severity") or 0), 1),
+                "radius_m": round(float(radius_raw)) if radius_raw else None,
+                "main_place": member.get("main_place"),
+                "imagery": member.get("imagery") or {},
+                "area_crashes": int(area_h.get("crashes", 0)),
+                "area_deaths": int(area_h.get("deaths", 0)),
+                "area_injuries": int(area_h.get("injuries", 0)),
+                "landcover": lc_h,
+                "landcover_year": lc_h.get("imagery_year") if lc_h.get("status") == "ok" else None,
+                "landcover_scope": "year_specific_hotspot_segmentation",
+                "landcover_note": lc_h.get("note"),
+                "status": s.get("status"), "status_label": s.get("status_label"),
+            })
+            area_c = (c.get("area_by_year") or {}).get(str(y)) or {}
+            lc_c = _f2_control_landcover_payload(c.get("landcover"))
+            y_controls.append({
+                "year": y, "site_id": c.get("site_id"), "pair_id": p["pair_id"],
+                "matched_site_id": h["site_id"], "name": c.get("name"),
+                "lat": c["lat"], "lon": c["lon"],
+                "district": p["district"], "section": p["section"], "setting": p["setting"],
+                "district_source": c.get("district_source"),
+                "separation_km": p["separation_km"],
+                "area_crashes": int(area_c.get("crashes", 0)),
+                "area_deaths": int(area_c.get("deaths", 0)),
+                "area_injuries": int(area_c.get("injuries", 0)),
+                "area_crashes_all": c.get("area_crashes_all"),
+                "area_by_year": c.get("area_by_year") or {},
+                "landcover": lc_c,
+                "landcover_year": lc_c.get("imagery_year"),
+                "landcover_scope": "latest_matched_not_year_specific",
+                "landcover_note": lc_c.get("note"),
+            })
+            y_links.append({
+                "pair_id": p["pair_id"], "hotspot_id": h["site_id"], "control_id": c.get("site_id"),
+                "h_lat": h["lat"], "h_lon": h["lon"], "c_lat": c["lat"], "c_lon": c["lon"],
+                "separation_km": p["separation_km"], "section": p["section"], "district": p["district"],
+            })
+        y_notes = [
+            f"{y} built dataset: {len(ranked_sites)} ranked hotspot site(s); "
+            f"{len(active_pairs)} matched pair(s) shown on the map.",
+        ]
+        if unmatched_ids:
+            y_notes.append("Ranked but unmatched (no control): " + ", ".join(unmatched_ids) +
+                           " — listed for this year, excluded from pairs.")
+        if filtered_out_ids:
+            y_notes.append("Ranked site(s) excluded by the current filters: " + ", ".join(filtered_out_ids) + ".")
+        year_views[str(y)] = {
+            "year": y, "available": True, "state": "built", "status_note": "Built dataset",
+            "active_pair_ids": active_pair_ids, "active_pair_count": len(active_pairs),
+            "ranked_site_count": len(ranked_sites),
+            "ranked_site_ids": [s["id"] for s in ranked_sites],
+            "matched_site_ids": matched_ids,
+            "unmatched_site_ids": unmatched_ids,
+            "filtered_out_site_ids": filtered_out_ids,
+            "crash_count": int(crash_year_counts.get(y, 0)),
+            "hotspots": y_hotspots, "controls": y_controls, "links": y_links,
+            "segmentation_note": _F2_SEGMENTATION_NOTE,
+            "notes": y_notes,
+        }
 
     return {
         "module": "hotspot_controls", "available": True,
@@ -3373,8 +3628,17 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
         "comparison_groups": [{"key": k, "count": len(v)} for k, v in grouped.items()],
         "unavailable_metrics": UNAVAILABLE_COMPARISONS,
         "strata": strata,
-        "map": {"hotspots": map_hotspots, "controls": map_controls, "links": map_links,
-                "crashes": map_crashes},
+        "map": {
+            "hotspots": map_hotspots, "controls": map_controls, "links": map_links,
+            "crashes": map_crashes,
+            "infra_layers": infra_layers,
+            "all_infra_mapped_total": all_infra_mapped_total,
+            "year_catalog": catalog,
+            "year_views": year_views,
+            "available_years": available_years,
+            "missing_years": missing_years,
+            "segmentation_note": _F2_SEGMENTATION_NOTE,
+        },
         "controls_meta": controls_meta,
         "notes": notes,
     }

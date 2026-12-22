@@ -393,6 +393,268 @@ window.N1Research = (function () {
       '</dl>';
   }
 
+  /* ------------------------------------------------ shared OSM infra map overlay
+     Every research map (F2 / F3 / F4) draws the same 12 mapped OSM infrastructure
+     layers from the dated snapshot with real point / line / polygon geometry,
+     clickable popups, shared canvas hit tolerance and a 12-item legend. */
+  function ensureInfraPane(map) {
+    if (!map) return;
+    if (!map.getPane('infraVectorPane')) {
+      var pane = map.createPane('infraVectorPane');
+      pane.style.zIndex = '430';
+    }
+  }
+
+  function infraRenderer(map) {
+    if (!map) return null;
+    ensureInfraPane(map);
+    if (!map._n1InfraRenderer) {
+      map._n1InfraRenderer = L.canvas({ pane: 'infraVectorPane', padding: 0.1, tolerance: 5 });
+    }
+    return map._n1InfraRenderer;
+  }
+
+  function featureGeometryParts(f) {
+    if (f && f.parts && f.parts.length) return f.parts;
+    if (f && f.coords && f.coords.length) return [{ type: f.geometry_type || 'point', coords: f.coords }];
+    return [{ type: 'point', coords: [[f.lat, f.lon]] }];
+  }
+
+  function typeLower(name) {
+    var text = String(name || 'feature');
+    return /^[A-Z]-/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+  }
+
+  function fmtLatLon(lat, lon) {
+    var a = Number(lat), b = Number(lon);
+    if (!isFinite(a) || !isFinite(b)) return '—';
+    return a.toFixed(5) + ', ' + b.toFixed(5);
+  }
+
+  function featureDisplayName(f, meta) {
+    var name = String(f && f.name ? f.name : '').trim();
+    if (name) return name;
+    var typeName = (meta && (meta.short || meta.label)) || titleCase((f && f.subtype) || 'mapped feature');
+    return 'Unnamed ' + typeLower(typeName);
+  }
+
+  function featureGeometryLabel(f) {
+    var type = String((f && f.geometry_type) || 'point').toLowerCase();
+    var base = type === 'polygon' ? 'Polygon' : type === 'line' ? 'Line' : 'Point';
+    var parts = featureGeometryParts(f);
+    return parts.length > 1 ? base + ' · ' + parts.length + ' geometry parts' : base;
+  }
+
+  function featureLabel(f, meta) {
+    var typeName = (meta && (meta.short || meta.label)) || titleCase(f.subtype || 'Mapped feature');
+    return esc(typeName + ': ' + featureDisplayName(f, meta) +
+      (f.osm_id ? ' · OSM ' + (f.osm_type || 'element') + '/' + f.osm_id : '') +
+      (f.n_members && f.n_members > 1 ? ' · ' + f.n_members + ' merged OSM members' : ''));
+  }
+
+  function featurePopupHtml(f, meta, isSelected) {
+    var name = String(f.name || '').trim();
+    var typeName = (meta && (meta.short || meta.label)) || titleCase(f.subtype || 'mapped feature');
+    var color = (meta && meta.color) || '#146b5e';
+    var title = featureDisplayName(f, meta);
+    var html = '<div class="research-popup infra-popup" data-osm-feature="1">' +
+      '<div class="infra-popup-kicker"><span class="infra-popup-swatch" style="background:' + esc(color) + '"></span>' +
+      esc(typeName) + ' <span class="muted">· OSM mapped' + (isSelected ? ' · selected type' : '') + '</span></div>' +
+      '<div class="infra-popup-title' + (name ? '' : ' is-unnamed') + '">' + esc(title) + '</div>';
+    if (!name) {
+      html += '<p class="infra-popup-note">No name is recorded in OpenStreetMap for this ' + esc(typeLower(typeName)) +
+        '. The snapshot leaves the name empty rather than guessing one.</p>';
+    }
+    var variants = f.name_variants || [];
+    if (variants.length) {
+      html += '<div class="popup-row is-stack"><span>Also named in OSM</span><strong>' +
+        variants.map(function (v) { return esc(v); }).join(' · ') + '</strong></div>';
+    }
+    html += popupRow('OSM category', esc(f.subtype || typeName));
+    if (f.osm_type || f.osm_id) {
+      html += popupRow('OSM element', esc((f.osm_type || 'element') + '/' +
+        (f.osm_id === null || f.osm_id === undefined ? '—' : f.osm_id)));
+    }
+    html += popupRow('Geometry', esc(featureGeometryLabel(f)));
+    if (f.n_members && f.n_members > 1) html += popupRow('Merged OSM members', fmtNum(f.n_members));
+    var tags = f.tags || {};
+    var tagKeys = Object.keys(tags);
+    if (tagKeys.length) {
+      html += '<div class="popup-row is-stack"><span>OSM tags</span><strong>' +
+        tagKeys.map(function (k) { return esc(k + '=' + tags[k]); }).join(' · ') + '</strong></div>';
+    }
+    html += popupRow('Location', fmtLatLon(f.lat, f.lon));
+    html += '<p class="infra-popup-foot">From the dated OSM snapshot — mapped, not field-verified. Counts are physical mapped features.</p></div>';
+    return html;
+  }
+
+  function addMappedFeature(layer, f, meta, isSelected, fitPts, renderer) {
+    var parts = featureGeometryParts(f);
+    var color = (meta && meta.color) || '#146b5e';
+    var label = featureLabel(f, meta);
+    parts.forEach(function (part) {
+      var type = String((part && (part.type || part.geometry_type)) || f.geometry_type || 'point').toLowerCase();
+      var raw = (part && part.coords) || (part && part.length ? part : null) || f.coords || [[f.lat, f.lon]];
+      var latlngs = raw.map(function (c) { return [Number(c[0]), Number(c[1])]; });
+      latlngs.forEach(function (ll) { if (fitPts) fitPts.push(ll); });
+      var shape;
+      if (type === 'polygon' && latlngs.length >= 3) {
+        if (isSelected) {
+          L.polygon(latlngs, { renderer: renderer, color: '#ffffff', weight: 4.2, opacity: .55, fill: false, interactive: false }).addTo(layer);
+        }
+        shape = L.polygon(latlngs, {
+          renderer: renderer, color: color, weight: isSelected ? 2.2 : 1.6,
+          opacity: isSelected ? .96 : .85, fillColor: color,
+          fillOpacity: isSelected ? .40 : .20, interactive: true
+        });
+      } else if (type === 'line' && latlngs.length >= 2) {
+        if (isSelected) {
+          L.polyline(latlngs, { renderer: renderer, color: '#ffffff', weight: 6.2, opacity: .55, interactive: false }).addTo(layer);
+        }
+        shape = L.polyline(latlngs, {
+          renderer: renderer, color: color, weight: isSelected ? 3.4 : 2.3,
+          opacity: isSelected ? .98 : .82, interactive: true
+        });
+      } else {
+        shape = L.circleMarker(latlngs[0], {
+          renderer: renderer, radius: isSelected ? 5.6 : 3.9, color: '#ffffff',
+          weight: isSelected ? 1.8 : 1.0, opacity: isSelected ? 1 : .9,
+          fillColor: color, fillOpacity: isSelected ? .98 : .82, interactive: true
+        });
+      }
+      shape.bindTooltip(label, { direction: 'top', sticky: true });
+      shape.bindPopup(function () { return featurePopupHtml(f, meta, isSelected); }, {
+        maxWidth: 330, minWidth: 240, autoPanPadding: [26, 26]
+      });
+      layer.addLayer(shape);
+    });
+  }
+
+  function layerShape(features) {
+    var kinds = {};
+    (features || []).forEach(function (f) {
+      if (f.geometry_type) kinds[f.geometry_type] = true;
+    });
+    if (kinds.polygon) return 'is-polygon';
+    if (kinds.line) return 'is-line';
+    return 'is-point';
+  }
+
+  function buildInfraOverlay(reg, layersData, layerOn) {
+    var out = { groups: [], groupMap: {}, metaMap: {}, fitPts: [], renderer: null };
+    if (!reg || !reg.map) return out;
+    layerOn = layerOn || {};
+    var renderer = infraRenderer(reg.map);
+    out.renderer = renderer;
+    (layersData || []).forEach(function (layerMeta) {
+      var grp = L.featureGroup();
+      (layerMeta.features || []).forEach(function (f) {
+        addMappedFeature(grp, f, layerMeta, false, out.fitPts, renderer);
+      });
+      out.groups.push(grp);
+      out.groupMap[layerMeta.key] = grp;
+      out.metaMap[layerMeta.key] = layerMeta;
+      if (layerOn[layerMeta.key] !== false) grp.addTo(reg.map);
+    });
+    return out;
+  }
+
+  function restackVectorLayers(reg, layers) {
+    if (!reg || !reg.map) return;
+    (layers || []).forEach(function (layer) {
+      if (!layer || !reg.map.hasLayer(layer)) return;
+      if (layer.bringToFront) {
+        layer.bringToFront();
+      } else if (layer.eachLayer) {
+        // Plain L.layerGroup has no bringToFront(); raise each child in order so
+        // tracked layers sit above the shared infrastructure overlay.
+        var kids = [];
+        layer.eachLayer(function (child) { kids.push(child); });
+        kids.forEach(function (child) {
+          if (child && reg.map.hasLayer(child) && child.bringToFront) child.bringToFront();
+        });
+      }
+    });
+  }
+
+  function renderInfraLegend(opts) {
+    opts = opts || {};
+    var wrap = opts.wrap || opts.el;
+    if (!wrap) return;
+    var layersData = opts.layers || [];
+    var layerOn = opts.layerOn || {};
+    var prefix = opts.prefix || 'infraLayer_';
+    var selKey = opts.selectedKey || '';
+    var items = layersData.map(function (layerMeta) {
+      var key = layerMeta.key;
+      var on = layerOn[key] !== false;
+      var shape = layerShape(layerMeta.features);
+      var color = layerMeta.color || '#146b5e';
+      var isSel = selKey && key === selKey;
+      var label = layerMeta.short || layerMeta.label || key;
+      var title = (layerMeta.label || label) + ' · ' + fmtNum(layerMeta.mapped_count) + ' mapped physical features' +
+        (layerMeta.low_coverage ? ' · low OSM coverage' : '');
+      var inputId = prefix + key;
+      return '<div class="infra-legend-item' + (isSel ? ' is-selected' : '') + '" title="' + esc(title) + '">' +
+        '<input type="checkbox" id="' + esc(inputId) + '" data-layer="' + esc(key) + '"' + (on ? ' checked' : '') +
+        ' aria-label="Show ' + esc(label) + ' on the map">' +
+        '<label for="' + esc(inputId) + '"><span class="infra-swatch ' + shape + '" style="--swatch:' + esc(color) + '"></span>' +
+        '<span class="infra-legend-name">' + esc(label) + (layerMeta.low_coverage ? ' <span class="infra-legend-dagger" title="Low OSM coverage">†</span>' : '') + '</span></label>' +
+        '<button type="button" class="infra-legend-count" data-layer-toggle="' + esc(key) + '" title="Show/hide ' + esc(label.toLowerCase()) +
+        ' layer">' + fmtNum(layerMeta.mapped_count) + '</button></div>';
+    }).join('');
+    var note = opts.note || 'All 12 mapped infrastructure types are drawn with real point/line/polygon geometry from the dated OSM snapshot. Tick to show/hide a layer; click any mapped feature for its name and OSM details.';
+    wrap.innerHTML = '<div class="infra-legend-head"><span class="eyebrow">Map layers &amp; legend</span>' +
+      '<span class="muted small">' + esc(note) + '</span></div>' +
+      '<div class="infra-legend-grid">' + items + '</div>' +
+      (opts.footerHtml ? '<div class="infra-legend-crashes">' + opts.footerHtml + '</div>' : '');
+    function setLayer(key, on) {
+      layerOn[key] = !!on;
+      var box = wrap.querySelector('input[data-layer="' + key + '"]');
+      if (box) box.checked = !!on;
+      if (opts.onToggle) opts.onToggle(key, !!on);
+    }
+    Array.prototype.forEach.call(wrap.querySelectorAll('input[data-layer]'), function (box) {
+      box.addEventListener('change', function () {
+        setLayer(box.getAttribute('data-layer'), box.checked);
+      });
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('button[data-layer-toggle]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var key = btn.getAttribute('data-layer-toggle');
+        setLayer(key, layerOn[key] === false);
+      });
+    });
+  }
+
+  function mapYearBar(bar, opts) {
+    if (!bar) return;
+    opts = opts || {};
+    var includeAll = !!opts.includeAll;
+    var active = opts.active === null || opts.active === undefined || opts.active === ''
+      ? (includeAll ? 'all' : '') : String(opts.active);
+    var html = '';
+    if (includeAll) {
+      var allOn = active === 'all';
+      html += '<button type="button" class="map-year-chip is-all' + (allOn ? ' is-active' : '') +
+        '" data-year="all" aria-pressed="' + allOn + '">' + esc(opts.allLabel || 'All built years') + '</button>';
+    }
+    (opts.years || []).forEach(function (c) {
+      var y = (c && typeof c === 'object') ? c.year : c;
+      var available = (c && typeof c === 'object' && 'available' in c) ? !!c.available : true;
+      var on = active === String(y);
+      html += '<button type="button" class="map-year-chip ' + (available ? 'is-built' : 'is-missing') +
+        (on ? ' is-active' : '') + '" data-year="' + esc(y) + '" aria-pressed="' + on +
+        '" title="' + esc(available ? 'Built dataset' : 'No built dataset') + '">' + esc(y) + '</button>';
+    });
+    bar.innerHTML = html;
+    bar.onclick = function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('.map-year-chip') : null;
+      if (!btn || !bar.contains(btn)) return;
+      if (opts.onPick) opts.onPick(btn.getAttribute('data-year'));
+    };
+  }
+
   return {
     esc: esc, fmtNum: fmtNum, fmtPct: fmtPct, fmtKm: fmtKm, fmtM: fmtM, fmtDate: fmtDate,
     titleCase: titleCase, qs: qs, api: api, setOptions: setOptions, yearOptions: yearOptions,
@@ -402,6 +664,13 @@ window.N1Research = (function () {
     enableSorting: enableSorting, sortableHead: sortableHead,
     getMap: getMap, setMapLayers: setMapLayers, fitBounds: fitBounds, invalidate: invalidate,
     popupRow: popupRow, openDrawer: openDrawer, closeDrawer: closeDrawer,
-    sharesHtml: sharesHtml, infraListHtml: infraListHtml, sourcesHtml: sourcesHtml
+    sharesHtml: sharesHtml, infraListHtml: infraListHtml, sourcesHtml: sourcesHtml,
+    ensureInfraPane: ensureInfraPane, infraRenderer: infraRenderer,
+    featureGeometryParts: featureGeometryParts, typeLower: typeLower, fmtLatLon: fmtLatLon,
+    featureDisplayName: featureDisplayName, featureGeometryLabel: featureGeometryLabel,
+    featureLabel: featureLabel, featurePopupHtml: featurePopupHtml,
+    addMappedFeature: addMappedFeature, layerShape: layerShape,
+    buildInfraOverlay: buildInfraOverlay, renderInfraLegend: renderInfraLegend,
+    restackVectorLayers: restackVectorLayers, mapYearBar: mapYearBar
   };
 })();

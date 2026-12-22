@@ -391,7 +391,39 @@
     }
   }
 
+  function renderMapYearBar(p) {
+    var h = p.headline || {};
+    var f = p.filters || {};
+    var catalog = (p.options || {}).years || [];
+    var active = f.year !== undefined && f.year !== null ? String(f.year) : 'all';
+    R.mapYearBar(el('infraMapYearBar'), {
+      years: catalog,
+      active: active,
+      includeAll: true,
+      allLabel: 'All built years',
+      onPick: function (val) {
+        var sel = el('iYear');
+        if (!sel) return;
+        sel.value = val || 'all';
+        load();
+      }
+    });
+    var note = el('infraMapYearNote');
+    if (!note) return;
+    var activeRow = find(catalog, function (c) { return String(c.year) === active; });
+    if (active === 'all') {
+      note.textContent = 'All built years (2015–2019): crash dots follow every built year. Year chips switch the map year; 2020–2026 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot and are not year-specific.';
+    } else if (h.selected_year_missing || (activeRow && activeRow.available === false)) {
+      note.textContent = 'No built dataset for ' + active + ': crash dots are empty and nothing is estimated. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
+    } else {
+      var crashes = activeRow && activeRow.trusted !== undefined && activeRow.trusted !== null
+        ? activeRow.trusted : h.spatial_crashes_used;
+      note.textContent = active + ' built dataset: ' + R.fmtNum(crashes) + ' trusted geocoded crash(es) in view. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
+    }
+  }
+
   function renderMap(p) {
+    renderMapYearBar(p);
     var reg = R.getMap('infraMap');
     if (!reg) return;
     ensureMapPanes(reg.map);
@@ -458,7 +490,12 @@
     renderLegend(reg, p, layersData, selKey, thr);
     renderManualPinsOnMap();
 
-    if (el('infraMapTitle')) el('infraMapTitle').textContent = 'All mapped infrastructure types with ' + selMeta.label.toLowerCase() + ' highlighted';
+    if (el('infraMapTitle')) {
+      var yearSel = p.filters && p.filters.year !== undefined && p.filters.year !== null ? String(p.filters.year) : 'all';
+      var titleYear = yearSel === 'all' ? 'all built years'
+        : ((p.headline || {}).selected_year_missing ? yearSel + ' (no built dataset)' : yearSel);
+      el('infraMapTitle').textContent = 'All mapped infrastructure types with ' + selMeta.label.toLowerCase() + ' highlighted · ' + titleYear;
+    }
 
     // side card
     var side = el('infraSide');

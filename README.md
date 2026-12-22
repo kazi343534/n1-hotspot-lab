@@ -429,6 +429,26 @@ those p-values describe separation, not an inferential effect. Road width,
 median width, traffic volume and speed limits are **not available** and are
 listed explicitly as unavailable rather than estimated.
 
+The matched-pairs map opens on **all built years** — 21 hotspot sites, 21
+controls, 21 pair links and 419 trusted crash dots — and adds map-only year
+chips for 2015–2026 without changing the filters, tables or statistical tests.
+Built years switch the map client-side to that year’s active matched pairs
+(2015: 4, 2016: 6, 2017–2019: 7 each; 5/7/7/7/7 ranked hotspot sites, with
+unmatched S06 listed in 2015–2016 but never paired) and that year’s trusted
+crash dots (25, 104, 95, 97, 98; the 2018 and 2019 builds have 100 and 99 rows
+with 3 and 1 untrusted geocodes excluded). 2020–2026 are explicit **“No built
+dataset”** views with empty pair, control, link and crash layers and nothing
+estimated. In a year view, hotspot rank, crashes, deaths, injuries, radius and
+land cover are year-specific — land cover uses that year’s ranked circle
+segmentation (`members[year].seg`). Matched controls were segmented once using
+the matched hotspot’s latest circle radius and imagery year, so control land
+cover in every year view is that same latest-matched value (for example C10
+keeps 2019 imagery in the 2015 view) and is labelled **not year-specific**.
+Every map view draws all 12 mapped OSM infrastructure types with real
+point/line/polygon geometry, clickable feature popups, hover tooltips and a
+12-item show/hide legend; OSM infrastructure comes from the dated snapshot and
+is not year-specific.
+
 ### 3. Year-by-year hotspot change and ranking
 
 Hotspot rows are matched across years within 1 km into 22 sites and 33
@@ -446,7 +466,10 @@ focus tracked-area count/share respects the current site filters (`district`,
 includes yearly rankings for all 12 years (7 as “No built dataset”), a
 Location × Year matrix, a tracked-versus-N1 trend, status definitions and a
 click-through site profile drawer (yearly table, area vs hotspot chart, land
-cover, infrastructure, road geometry, crash categories).
+cover, infrastructure, road geometry, crash categories). The tracked-sites map
+also draws all 12 mapped OSM infrastructure layers from the dated snapshot with
+real point/line/polygon geometry, clickable popups and the same 12-item legend,
+restacked underneath the tracked site markers and radius circles.
 **“Disappeared” only means the site is not in the latest exported top list; it
 is not proof of safety**, and the site's real 1 km area crash counts stay
 visible.
@@ -544,13 +567,17 @@ trend (trusted spatial crashes only: 2015–2019 totals 25, 104, 95, 97, 98;
 near-market-500 m 16, 57, 59, 54, 67; near-railway-500 m 0, 2, 1, 0, 0;
 2020–2026 stay missing; the year filter is not applied to the trend, while
 district, category and hotspot filters are), a Leaflet map, and low-coverage
-warnings. The map shows **all 12 infrastructure types at once** in distinct
-colours (2,531 mapped features plus 449 context points = 2,980) with a legend
-below the map carrying a checkbox and clickable count for every type. All
-vector layers share one Leaflet canvas with a 5 px hit tolerance so thin lines,
-polygon boundaries, rounded markers and crash dots are reliably clickable; the
-selected type is restacked above the crash dots, and crash layers sit in the
-Leaflet layer control.
+warnings. The map has interactive year chips synced to the year selector (built
+2015–2019 and explicit “No built dataset” 2020–2026 states); the map title and
+caption state the active year, and a missing year keeps all 12 mapped
+infrastructure layers while crash dots stay empty. The map shows **all 12
+infrastructure types at once** in distinct colours (2,531 mapped features plus
+449 context points = 2,980) with a legend below the map carrying exactly 12
+items, each with a checkbox and clickable count. All vector layers share one
+Leaflet canvas with a 5 px hit tolerance so thin lines, polygon boundaries,
+rounded markers and crash dots are reliably clickable; the selected type is
+restacked above the crash dots, and crash layers sit in the Leaflet layer
+control.
 
 - **Click any mapped OSM feature** (point, line or polygon) to open a popup with
   its name — or an explicit `Unnamed <type>` title plus a no-name note when OSM

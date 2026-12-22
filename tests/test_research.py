@@ -1603,6 +1603,199 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual([g["crashes"] for g in pu["crash_level"]["groups"]], [174, 245])
         self.assertEqual(len(pu["map"]["crashes"]), 419)
 
+    def test_shared_infra_map_layers_across_f2_f3_f4(self):
+        f2 = RA.payload_hotspot_controls(self.bundle)
+        f3 = RA.payload_hotspot_trends(self.bundle)
+        f4 = RA.payload_infrastructure(self.bundle)
+        for p in (f2, f3, f4):
+            m = p["map"]
+            layers = m["infra_layers"]
+            self.assertEqual([l["key"] for l in layers], RA.INFRA_KEYS)
+            self.assertEqual(len(layers), 12)
+            self.assertEqual(m["all_infra_mapped_total"], 2531)
+            self.assertEqual(sum(l["mapped_count"] for l in layers), 2531)
+            self.assertEqual(len({l["color"] for l in layers}), 12)
+            self.assertEqual(sum(len(l["features"]) for l in layers), 2531)
+            for l in layers:
+                self.assertEqual(l["mapped_count"], self.infra["counts_by_type"][l["key"]])
+                self.assertEqual(l["mapped_count"], len(l["features"]))
+                self.assertEqual(l["color"], RA.INFRA_COLORS[l["key"]])
+                for f in l["features"]:
+                    self.assertIn(f["geometry_type"], ("point", "line", "polygon"))
+                    self.assertTrue(f["coords"])
+                    self.assertIsInstance(f["name"], str)
+                    self.assertIsInstance(f["name_variants"], list)
+                    self.assertIsInstance(f["tags"], dict)
+                    self.assertEqual(f["subtype"], self.infra["feature_types"][l["key"]])
+                    self.assertIn("osm_type", f)
+                    self.assertIn("osm_id", f)
+                    if f.get("parts"):
+                        self.assertGreaterEqual(len(f["parts"]), 2)
+        # Every research map uses exactly the same 12 real-geometry layers.
+        self.assertEqual(f2["map"]["infra_layers"], f3["map"]["infra_layers"])
+        self.assertEqual(f3["map"]["infra_layers"], f4["map"]["infra_layers"])
+        self.assertEqual(f2["map"]["all_infra_mapped_total"], f4["map"]["all_infra_mapped_total"])
+        self.assertEqual(f3["map"]["all_infra_mapped_total"], f4["map"]["all_infra_mapped_total"])
+        kinds = {f["geometry_type"] for l in f2["map"]["infra_layers"] for f in l["features"]}
+        self.assertEqual(kinds, {"point", "line", "polygon"})
+        # Missing-year views on F3 and F4 keep all 12 clickable infra layers.
+        f3_m = RA.payload_hotspot_trends(self.bundle, year=2023)
+        f4_m = RA.payload_infrastructure(self.bundle, year=2023)
+        for p in (f3_m, f4_m):
+            self.assertEqual(len(p["map"]["infra_layers"]), 12)
+            self.assertEqual(sum(l["mapped_count"] for l in p["map"]["infra_layers"]), 2531)
+            self.assertTrue(all(l["features"] for l in p["map"]["infra_layers"]))
+        # F2 controls-unavailable fallback keeps the same 12 infra layers and ordered year views.
+        b = dict(self.bundle)
+        b["controls"] = {"status": "unavailable", "reason": "No control-site file found."}
+        pu = RA.payload_hotspot_controls(b)
+        self.assertEqual(len(pu["map"]["infra_layers"]), 12)
+        self.assertEqual(sum(l["mapped_count"] for l in pu["map"]["infra_layers"]), 2531)
+        self.assertEqual(sorted(pu["map"]["year_views"]), [str(y) for y in range(2015, 2027)])
+        for y in range(2015, 2027):
+            v = pu["map"]["year_views"][str(y)]
+            self.assertEqual(v["hotspots"], [])
+            self.assertEqual(v["controls"], [])
+            self.assertEqual(v["links"], [])
+            self.assertEqual(v["active_pair_count"], 0)
+            self.assertEqual(v["state"], "built" if y <= 2019 else "no_built_dataset")
+            self.assertIn("segmentation_note", v)
+        self.assertEqual(pu["map"]["year_views"]["2023"]["crash_count"], 0)
+
+    def test_feature2_map_year_views_and_segmentation_scope(self):
+        p = RA.payload_hotspot_controls(self.bundle)
+        m = p["map"]
+        self.assertEqual(p["filters"], {"district": "all", "section": "all", "setting": "all"})
+        self.assertEqual([c["year"] for c in m["year_catalog"]], list(range(2015, 2027)))
+        self.assertEqual([c["available"] for c in m["year_catalog"]], [True] * 5 + [False] * 7)
+        self.assertEqual(m["available_years"], [2015, 2016, 2017, 2018, 2019])
+        self.assertEqual(m["missing_years"], list(range(2020, 2027)))
+        self.assertEqual(sorted(m["year_views"]), [str(y) for y in range(2015, 2027)])
+        self.assertIn("not year-specific", m["segmentation_note"].lower())
+        # Default all-built-years view stays 21/21/21/419.
+        self.assertEqual((len(m["hotspots"]), len(m["controls"]), len(m["links"]), len(m["crashes"])),
+                         (21, 21, 21, 419))
+        expected = {
+            2015: (4, 5, ["S04", "S06", "S11", "S12", "S22"], ["S04", "S11", "S12", "S22"], ["S06"], 25),
+            2016: (6, 7, ["S06", "S07", "S08", "S13", "S16", "S20", "S21"],
+                   ["S07", "S08", "S13", "S16", "S20", "S21"], ["S06"], 104),
+            2017: (7, 7, ["S01", "S02", "S03", "S05", "S07", "S11", "S19"],
+                   ["S01", "S02", "S03", "S05", "S07", "S11", "S19"], [], 95),
+            2018: (7, 7, ["S02", "S03", "S09", "S11", "S16", "S17", "S19"],
+                   ["S02", "S03", "S09", "S11", "S16", "S17", "S19"], [], 97),
+            2019: (7, 7, ["S10", "S11", "S14", "S15", "S16", "S17", "S18"],
+                   ["S10", "S11", "S14", "S15", "S16", "S17", "S18"], [], 98),
+        }
+        sites = {s["id"]: s for s in self.bundle["sites"]}
+        pairs_by_id = {pr["pair_id"]: pr for pr in p["pairs"]}
+        controls_by_id = {c["site_id"]: c for c in self.controls["sites"]}
+        trusted_by_year = self.events[self.events["spatial_ok"]].groupby("year").size().to_dict()
+        for y, (n_active, n_ranked, ranked_ids, matched_ids, unmatched_ids, crash_n) in expected.items():
+            v = m["year_views"][str(y)]
+            self.assertTrue(v["available"])
+            self.assertEqual(v["state"], "built")
+            self.assertEqual(v["status_note"], "Built dataset")
+            self.assertEqual(v["active_pair_count"], n_active)
+            self.assertEqual(len(v["active_pair_ids"]), n_active)
+            self.assertEqual(v["ranked_site_count"], n_ranked)
+            self.assertEqual(v["ranked_site_ids"], ranked_ids)
+            self.assertEqual(v["matched_site_ids"], matched_ids)
+            self.assertEqual(v["unmatched_site_ids"], unmatched_ids)
+            self.assertEqual(v["crash_count"], crash_n)
+            self.assertEqual(v["crash_count"], int(trusted_by_year.get(y, 0)))
+            self.assertEqual((len(v["hotspots"]), len(v["controls"]), len(v["links"])), (n_active,) * 3)
+            self.assertIn("year-specific", v["segmentation_note"].lower())
+            for h in v["hotspots"]:
+                self.assertEqual(h["year"], y)
+                member = sites[h["site_id"]]["members"][str(y)]
+                self.assertEqual(pairs_by_id[h["pair_id"]]["hotspot"]["site_id"], h["site_id"])
+                self.assertEqual(h["rank"], member["rank"])
+                self.assertEqual(h["crashes"], member["crashes"])
+                self.assertEqual(h["deaths"], member["deaths"])
+                self.assertEqual(h["injuries"], member["injuries"])
+                self.assertEqual(h["radius_m"], round(member["radius_m"]))
+                self.assertEqual(h["landcover_scope"], "year_specific_hotspot_segmentation")
+                lc = h["landcover"]
+                self.assertEqual(lc["status"], "ok")
+                self.assertTrue(lc["year_specific"])
+                self.assertEqual(lc["year"], y)
+                self.assertEqual(lc["hotspot_rank"], member["rank"])
+                self.assertEqual(lc["segmentation_source"], "hotspot_member_year_seg")
+                self.assertEqual(lc["imagery_year"], member["seg"]["imagery_year"])
+                self.assertEqual(lc["shares"]["building"], round(member["seg"]["share_building_pct"], 2))
+                self.assertEqual(lc["shares"]["cropland"], round(member["seg"]["share_cropland_pct"], 2))
+                self.assertAlmostEqual(lc["radius_m"], round(member["radius_m"]))
+                self.assertIn("year-specific", lc["note"].lower())
+                ctl = next(c for c in v["controls"] if c["pair_id"] == h["pair_id"])
+                self.assertEqual(ctl["year"], y)
+                self.assertEqual(ctl["matched_site_id"], h["site_id"])
+                raw_ctl = controls_by_id[ctl["site_id"]]
+                pair_ctl = pairs_by_id[ctl["pair_id"]]["control"]
+                self.assertEqual(ctl["landcover_scope"], "latest_matched_not_year_specific")
+                clc = ctl["landcover"]
+                self.assertFalse(clc["year_specific"])
+                self.assertTrue(clc["control_segmentation"])
+                self.assertEqual(clc["segmentation_source"], "control_singleton_latest_matched")
+                self.assertEqual(clc["imagery_year"], raw_ctl["landcover"]["imagery_year"])
+                self.assertEqual(clc["shares"], raw_ctl["landcover"]["shares"])
+                self.assertEqual(clc["shares"], pair_ctl["landcover"]["shares"])
+                self.assertIn("not year-specific", clc["note"].lower())
+                self.assertEqual(ctl["area_crashes"], pair_ctl["area_by_year"][str(y)]["crashes"])
+                self.assertEqual(ctl["area_deaths"], pair_ctl["area_by_year"][str(y)]["deaths"])
+                self.assertEqual(ctl["area_by_year"], pair_ctl["area_by_year"])
+                self.assertEqual(ctl["landcover_year"], raw_ctl["landcover"]["imagery_year"])
+        # 2020–2026 are explicit gaps, never estimated; infra layers still present.
+        for y in range(2020, 2027):
+            v = m["year_views"][str(y)]
+            self.assertFalse(v["available"])
+            self.assertEqual(v["state"], "no_built_dataset")
+            self.assertEqual(v["status_note"], "No built dataset")
+            self.assertEqual(v["active_pair_count"], 0)
+            self.assertEqual(v["ranked_site_count"], 0)
+            self.assertEqual(v["crash_count"], 0)
+            self.assertEqual((v["hotspots"], v["controls"], v["links"]), ([], [], []))
+            self.assertTrue(any("No built crash dataset" in n for n in v["notes"]))
+            self.assertTrue(any("OSM infrastructure is not year-specific" in n for n in v["notes"]))
+        self.assertEqual(len(m["infra_layers"]), 12)
+        # S11 in 2015 carries the 2015 segmentation, not its latest (2019) circle.
+        s11_2015 = next(h for h in m["year_views"]["2015"]["hotspots"] if h["site_id"] == "S11")
+        self.assertEqual(s11_2015["rank"], 2)
+        self.assertEqual(s11_2015["crashes"], 3)
+        self.assertEqual(s11_2015["landcover"]["imagery_year"], 2015)
+        self.assertEqual(s11_2015["landcover"]["shares"]["bare_land"], 91.14)
+        s11_2019 = next(h for h in m["year_views"]["2019"]["hotspots"] if h["site_id"] == "S11")
+        self.assertEqual(s11_2019["landcover"]["imagery_year"], 2019)
+        self.assertEqual(s11_2019["landcover"]["shares"]["tree"], 42.44)
+        # C10 (S11's control) appears in every S11 year but keeps latest-matched 2019 imagery.
+        c10_years = [y for y in range(2015, 2027)
+                     if any(c["site_id"] == "C10" for c in m["year_views"][str(y)]["controls"])]
+        self.assertEqual(c10_years, [2015, 2017, 2018, 2019])
+        c10_2015 = next(c for c in m["year_views"]["2015"]["controls"] if c["site_id"] == "C10")
+        self.assertEqual(c10_2015["matched_site_id"], "S11")
+        self.assertEqual(c10_2015["landcover"]["imagery_year"], 2019)
+        self.assertFalse(c10_2015["landcover"]["year_specific"])
+        self.assertEqual(c10_2015["landcover"]["segmentation_source"], "control_singleton_latest_matched")
+        self.assertIn("NOT segmented for this specific year", c10_2015["landcover_note"])
+        # S06 is unmatched: ranked in 2015/2016, listed but never paired.
+        for y in (2015, 2016):
+            v = m["year_views"][str(y)]
+            self.assertIn("S06", v["unmatched_site_ids"])
+            self.assertNotIn("S06", v["matched_site_ids"])
+            self.assertNotIn("S06", [h["site_id"] for h in v["hotspots"]])
+            self.assertTrue(any("S06" in n for n in v["notes"]))
+        # Map-only year filtering: district Dhaka leaves S01 (2017) as the only active pair.
+        pd = RA.payload_hotspot_controls(self.bundle, district="Dhaka")
+        vd = pd["map"]["year_views"]
+        self.assertEqual(vd["2017"]["active_pair_ids"], ["P01"])
+        self.assertEqual(vd["2017"]["ranked_site_ids"], ["S01"])
+        self.assertEqual(vd["2017"]["unmatched_site_ids"], [])
+        self.assertEqual(len(vd["2017"]["filtered_out_site_ids"]), 6)
+        self.assertEqual(vd["2015"]["active_pair_count"], 0)
+        self.assertEqual(vd["2015"]["ranked_site_ids"], [])
+        self.assertEqual(len(vd["2015"]["filtered_out_site_ids"]), 5)
+        for y in range(2020, 2027):
+            self.assertEqual(vd[str(y)]["state"], "no_built_dataset")
+
     # ------------------------------------------------------------- Feature 3
     def test_feature3_sites_status_and_rankings(self):
         p = RA.payload_hotspot_trends(self.bundle)
@@ -1992,6 +2185,33 @@ class ProductionDataTests(unittest.TestCase):
         self.assertIsNone(pu["selected"])
         self.assertEqual(pu["headline"]["infra_available"], False)
 
+    def test_feature4_map_year_catalog_and_missing_year_layers(self):
+        p = RA.payload_infrastructure(self.bundle)
+        self.assertEqual([c["year"] for c in p["options"]["years"]], list(range(2015, 2027)))
+        self.assertEqual([c["available"] for c in p["options"]["years"]], [True] * 5 + [False] * 7)
+        self.assertEqual(p["filters"]["year"], "all")
+        self.assertEqual(len(p["map"]["infra_layers"]), 12)
+        self.assertEqual(p["map"]["all_infra_mapped_total"], 2531)
+        # 2018 built dataset: 100 built rows, 97 trusted geocoded crashes.
+        p18 = RA.payload_infrastructure(self.bundle, year=2018)
+        self.assertEqual(p18["filters"]["year"], 2018)
+        self.assertFalse(p18["headline"]["selected_year_missing"])
+        self.assertEqual(p18["headline"]["crashes_in_view"], 100)
+        self.assertEqual(p18["headline"]["spatial_crashes_used"], 97)
+        self.assertEqual(len(p18["map"]["crashes"]), 97)
+        self.assertEqual(len(p18["map"]["infra_layers"]), 12)
+        self.assertEqual(p18["map"]["all_infra_mapped_total"], 2531)
+        self.assertTrue(all(l["features"] for l in p18["map"]["infra_layers"]))
+        # 2023 missing year: empty crashes, all 12 infra layers kept.
+        p23 = RA.payload_infrastructure(self.bundle, year=2023)
+        self.assertTrue(p23["headline"]["selected_year_missing"])
+        self.assertEqual(p23["filters"]["year"], 2023)
+        self.assertEqual(p23["map"]["crashes"], [])
+        self.assertEqual(len(p23["map"]["infra_layers"]), 12)
+        self.assertTrue(all(l["features"] for l in p23["map"]["infra_layers"]))
+        self.assertEqual(p23["map"]["all_infra_mapped_total"], 2531)
+        self.assertEqual(p23["map"]["selected_infra"], "market")
+
     def test_feature4_map_features_carry_click_popup_details(self):
         """Every mapped OSM feature carries name + provenance for its click popup."""
         p = RA.payload_infrastructure(self.bundle)
@@ -2324,6 +2544,50 @@ class FlaskResearchApiTests(unittest.TestCase):
                 r.get_json()  # Flask strict parser
                 self.assertNotIn(b"NaN", r.data)
                 self.assertNotIn(b"Infinity", r.data)
+
+    def test_research_maps_share_infra_layers_year_views_and_legend(self):
+        c2 = self.client.get("/research/hotspots-vs-controls").get_data(as_text=True)
+        for marker in ("compareMapYearBar", "compareMapYearNote", "compareYearSummary",
+                       "compareMapLegend", "compareMap",
+                       "All 12 mapped OSM infrastructure types are drawn with real geometry"):
+            self.assertIn(marker, c2)
+        c4 = self.client.get("/research/infrastructure").get_data(as_text=True)
+        for marker in ("infraMapYearBar", "infraMapYearNote", "infraMap", "infraMapLegend"):
+            self.assertIn(marker, c4)
+        c3 = self.client.get("/research/hotspot-trends").get_data(as_text=True)
+        for marker in ("trendsMapLegend", "trendsMap"):
+            self.assertIn(marker, c3)
+        common = self.client.get("/static/js/research_common.js").get_data(as_text=True)
+        for marker in ("function ensureInfraPane", "function infraRenderer",
+                       "function featurePopupHtml", "function addMappedFeature",
+                       "function buildInfraOverlay", "function renderInfraLegend",
+                       "function restackVectorLayers", "function mapYearBar",
+                       'data-osm-feature=\"1\"',
+                       "All 12 mapped infrastructure types are drawn with real point/line/polygon geometry",
+                       "tolerance: 5", "L.canvas({ pane: 'infraVectorPane'"):
+            self.assertIn(marker, common)
+        js2 = self.client.get("/static/js/research_compare.js").get_data(as_text=True)
+        for marker in ("function mapViewFor", "function openPair", "compareMapYearBar",
+                       "compareMapLegend", "compareYearSummary", "compareInfraLayer_",
+                       "buildInfraOverlay", "renderInfraLegend",
+                       "Land cover (year-specific hotspot circle",
+                       "latest-matched control — NOT year-specific",
+                       "is-control-latest", "not year-specific"):
+            self.assertIn(marker, js2)
+        js3 = self.client.get("/static/js/research_trends.js").get_data(as_text=True)
+        for marker in ("trendsMapLegend", "trendsInfraLayer_", "buildInfraOverlay",
+                       "renderInfraLegend", "restackVectorLayers", "infra_layers"):
+            self.assertIn(marker, js3)
+        js4 = self.client.get("/static/js/research_infra.js").get_data(as_text=True)
+        for marker in ("function renderMapYearBar", "infraMapYearBar", "infraMapYearNote",
+                       "R.mapYearBar", "no built dataset", "all built years"):
+            self.assertIn(marker, js4)
+        css = self.client.get("/static/css/style.css").get_data(as_text=True)
+        for marker in (".map-year-head", ".map-year-bar", ".map-year-chip",
+                       ".map-year-chip.is-built", ".map-year-chip.is-missing",
+                       ".map-year-chip.is-active", ".map-year-summary-body.is-missing",
+                       ".map-year-note", ".map-year-stats", ".drawer-side.is-control-latest"):
+            self.assertIn(marker, css)
 
     def test_existing_pages_and_routes_still_work(self):
         for url in ("/", "/compare", "/upload", "/health", "/api/datasets", "/api/compare",

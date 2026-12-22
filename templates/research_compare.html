@@ -63,10 +63,21 @@
         <div class="eyebrow">Matched pairs map</div>
         <h2>Where the hotspot sites and controls are</h2>
       </div>
-      <p class="section-aside">Hotspot sites are red, matched non-hotspot controls teal. Lines connect each pair. Crashes near the selected strata are drawn as small dots.</p>
+      <p class="section-aside">Hotspot sites are red, matched non-hotspot controls teal. Lines connect each active pair. Use the year chips to switch the map between the default all-built-years view and each calendar year: 2015–2019 are built datasets; 2020–2026 are explicit “No built dataset” gaps. All 12 mapped OSM infrastructure types are drawn with real geometry and clickable details in every view.</p>
     </div>
     <div class="map-layout research-map-layout">
-      <div class="map-frame research-map" id="compareMap"></div>
+      <div class="infra-map-col">
+        <div class="map-year-head">
+          <div>
+            <div class="eyebrow">Map year</div>
+            <p class="muted small map-year-note" id="compareMapYearNote">All built years: 21 matched pairs and 419 trusted crashes. Missing years are shown explicitly as no built dataset.</p>
+          </div>
+          <div class="map-year-bar" id="compareMapYearBar" role="group" aria-label="Map year"></div>
+        </div>
+        <div class="map-year-summary" id="compareYearSummary" aria-live="polite"></div>
+        <div class="map-frame research-map" id="compareMap"></div>
+        <div class="infra-map-legend" id="compareMapLegend" aria-label="Map layers and legend"></div>
+      </div>
       <aside class="side-card">
         <div class="side-card-head">
           <div class="eyebrow">Pairs</div>

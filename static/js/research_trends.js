@@ -3,7 +3,7 @@
   'use strict';
 
   var R = window.N1Research;
-  var state = { data: null, seq: 0, ready: false };
+  var state = { data: null, seq: 0, ready: false, layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: [] };
   var YEARS = [];
   for (var y0 = 2015; y0 <= 2026; y0 += 1) YEARS.push(y0);
 
@@ -162,9 +162,32 @@
   }
 
   /* ------------------------------------------------------------- map */
+  function teardownTrendInfra(reg) {
+    if (!reg) return;
+    (state.infraGroups || []).forEach(function (g) {
+      if (reg.map.hasLayer(g)) reg.map.removeLayer(g);
+    });
+    state.infraGroups = [];
+    state.infraGroupMap = {};
+  }
+
+  function restackTrendMap(reg) {
+    if (!reg || !reg.map) return;
+    R.restackVectorLayers(reg, (state.infraGroups || []).concat(state.mapOrderLayers || []));
+  }
+
   function renderMap(p) {
     var reg = R.getMap('trendsMap');
     if (reg) {
+      R.ensureInfraPane(reg.map);
+      teardownTrendInfra(reg);
+      var m = p.map || {};
+      var layersData = m.infra_layers || [];
+      var overlay = R.buildInfraOverlay(reg, layersData, state.layerOn);
+      state.infraGroups = overlay.groups;
+      state.infraGroupMap = overlay.groupMap;
+      var renderer = overlay.renderer;
+
       var sites = p.sites || [];
       var latest = (p.headline || {}).latest_year;
       var markers = L.layerGroup();
@@ -172,7 +195,8 @@
       sites.forEach(function (s) {
         var radius = 6 + Math.min(7, Math.sqrt(Number(s.peak_hotspot_crashes || 1)) * 1.6);
         var mk = L.circleMarker([s.lat, s.lon], {
-          radius: radius, color: '#ffffff', weight: 2, fillColor: s.status_color || '#7c8580', fillOpacity: .95
+          renderer: renderer, radius: radius, color: '#ffffff', weight: 2,
+          fillColor: s.status_color || '#7c8580', fillOpacity: .95
         });
         mk.bindTooltip(R.esc(s.id + ' · ' + s.name + ' — ' + (s.status_label || s.status || '')), { direction: 'top' });
         mk.on('click', function () { openSite(s.id); });
@@ -181,15 +205,41 @@
         var mem = members[String(s.landcover_year)] || members[String(latest)] || members[String(s.last_year)];
         if (mem && mem.radius_m) {
           var circle = L.circle([s.lat, s.lon], {
-            radius: Number(mem.radius_m), color: s.status_color || '#7c8580', weight: 1.5,
-            fillColor: s.status_color || '#7c8580', fillOpacity: .07, interactive: false
+            renderer: renderer, radius: Number(mem.radius_m), color: s.status_color || '#7c8580',
+            weight: 1.5, fillColor: s.status_color || '#7c8580', fillOpacity: .07, interactive: false
           });
           circles.addLayer(circle);
         }
       });
       var layers = { 'Tracked sites': markers, 'Hotspot radius circles': circles };
       R.setMapLayers(reg, layers, ['Tracked sites', 'Hotspot radius circles']);
-      if (sites.length) R.fitBounds(reg, sites.map(function (s) { return [s.lat, s.lon]; }), { padding: [30, 30], maxZoom: 12 });
+      state.mapOrderLayers = [circles, markers];
+      restackTrendMap(reg);
+
+      var legendWrap = el('trendsMapLegend');
+      if (legendWrap) {
+        R.renderInfraLegend({
+          wrap: legendWrap,
+          layers: layersData,
+          layerOn: state.layerOn,
+          prefix: 'trendsInfraLayer_',
+          note: 'All 12 mapped OSM infrastructure types are drawn with real point/line/polygon geometry from the dated snapshot. Tick to show/hide a type; click any mapped feature for its name and OSM details.',
+          footerHtml: '<span class="legend-item"><i style="background:#7c8580;border-radius:50%"></i>Tracked site (colour = status)</span>' +
+            '<span class="legend-item"><i style="background:transparent;border:1.5px solid #7c8580;border-radius:50%"></i>Latest hotspot radius circle</span>' +
+            '<span class="legend-item muted">OSM infrastructure is not year-specific</span>',
+          onToggle: function (key, on) {
+            var grp = state.infraGroupMap[key];
+            if (!grp) return;
+            if (on) { reg.map.addLayer(grp); }
+            else if (reg.map.hasLayer(grp)) reg.map.removeLayer(grp);
+            restackTrendMap(reg);
+          }
+        });
+      }
+
+      var coords = sites.map(function (s) { return [s.lat, s.lon]; });
+      if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+      else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
       else reg.map.setView([23.4, 90.9], 8);
     }
 

@@ -82,10 +82,13 @@
         <div class="eyebrow">Map of tracked sites</div>
         <h2>Status at the latest available year</h2>
       </div>
-      <p class="section-aside">Circle colour shows the site status; the white ring is the site’s latest hotspot radius. Click any site for its full 2015–2026 profile.</p>
+      <p class="section-aside">Circle colour shows the site status; the white ring is the site’s latest hotspot radius. Click any site for its full 2015–2026 profile. All 12 mapped OSM infrastructure types are drawn underneath with real point, line and polygon geometry from the dated snapshot — click any mapped feature for its name and OSM details, or use the legend below the map to show/hide types.</p>
     </div>
     <div class="map-layout research-map-layout">
-      <div class="map-frame research-map" id="trendsMap"></div>
+      <div class="infra-map-col">
+        <div class="map-frame research-map" id="trendsMap"></div>
+        <div class="infra-map-legend" id="trendsMapLegend" aria-label="Map layers and legend"></div>
+      </div>
       <aside class="side-card">
         <div class="side-card-head">
           <div class="eyebrow">Sites</div>
