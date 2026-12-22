@@ -1948,6 +1948,10 @@ tr.is-selected-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   border-radius: 50%; background: #fff;
 }
 .manual-shape-handle.is-selected { width: 19px; height: 19px; margin: 0; }
+/* While placing/drawing/moving, every click must reach the map itself even when
+   it lands on an OSM feature, crash dot or saved manual shape. */
+#infraMap.is-placing-pin .leaflet-infraVector-pane,
+#infraMap.is-placing-pin .leaflet-infraVector-pane * { pointer-events: none !important; }
 #infraMap.is-placing-pin, #infraMap.is-placing-pin .leaflet-interactive { cursor: crosshair !important; }
 @keyframes manual-pin-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @keyframes manual-pin-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }

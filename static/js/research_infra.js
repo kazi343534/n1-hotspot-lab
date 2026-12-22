@@ -1611,6 +1611,15 @@
     if (geomSel) geomSel.addEventListener('change', function () {
       state.drawGeom = geomSel.value || 'point';
       renderManualPanel();
+      if (!state.placing && !state.formMode) {
+        if (state.drawGeom === 'line') {
+          setManualStatus('Line selected — click “＋ Draw line on map”, then click points along the line on the map.', 'info');
+        } else if (state.drawGeom === 'polygon') {
+          setManualStatus('Area selected — click “＋ Draw area on map”, then click corners around the boundary on the map.', 'info');
+        } else {
+          setManualStatus('', '');
+        }
+      }
     });
     var cancelPlace = el('manualPinCancelPlace');
     if (cancelPlace) cancelPlace.addEventListener('click', cancelPlacing);

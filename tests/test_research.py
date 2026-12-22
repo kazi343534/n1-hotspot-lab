@@ -2294,6 +2294,8 @@ class FlaskResearchApiTests(unittest.TestCase):
             css = css_resp.get_data(as_text=True)
         for marker in (".manual-pin-panel", ".manual-pin-icon", ".infra-popup-title",
                        ".manual-pin-popup-warn", ".manual-pin-mode", "#infraMap.is-placing-pin",
+                       "#infraMap.is-placing-pin .leaflet-infraVector-pane",
+                       "pointer-events: none !important",
                        ".manual-pin-geom-wrap", ".manual-pin-geom-bar", ".manual-pin-geom-swatch",
                        ".manual-vertex-div-icon", ".manual-shape-handle",
                        ".manual-pin-dot.is-line", ".manual-pin-dot.is-polygon"):

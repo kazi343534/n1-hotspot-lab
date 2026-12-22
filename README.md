@@ -572,7 +572,10 @@ infrastructure that OSM does not map as a **point pin, line or area (polygon)**:
   area, click around the boundary). Double-click the last point, press Enter, or
   click **Finish line** / **Finish area** to finish; Backspace or **Undo last
   point** removes the last vertex and Esc cancels. Draft vertices can be dragged
-  to adjust them before finishing.
+  to adjust them before finishing. While a drawing/move mode is active, the
+  shared vector pane ignores pointer events so every click on the map adds a
+  vertex or moves the shape — even when it lands on an OSM feature, crash dot
+  or saved manual shape — instead of opening a popup.
 - Saved lines and areas use the chosen infrastructure type's colour with a white
   casing, a dashed body (plus a translucent fill for areas) matching the OSM
   vector style, with hover tooltips, click popups and a geometry summary. A
