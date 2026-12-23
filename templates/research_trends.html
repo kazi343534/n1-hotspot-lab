@@ -82,10 +82,16 @@
         <div class="eyebrow">Map of tracked sites</div>
         <h2>Status at the latest available year</h2>
       </div>
-      <p class="section-aside">Circle colour shows the site status; the white ring is the site’s latest hotspot radius. Click any site for its full 2015–2026 profile. All 12 mapped OSM infrastructure types are drawn underneath with real point, line and polygon geometry from the dated snapshot — click any mapped feature for its name and OSM details, or use the legend below the map to show/hide types.</p>
+      <p class="section-aside">Circle colour shows the site status; the white ring is the site’s latest hotspot radius. Click any site for its full 2015–2026 profile. All 12 mapped OSM infrastructure types are drawn underneath with real point, line and polygon geometry from the dated snapshot — click any mapped feature for its name and OSM details, or use the legend below the map to show/hide types. Base imagery follows the focus year: 2015–2019 each use that year’s dated Esri Wayback tiles from their own build, while 2020–2026 have no built dataset and use current Esri World Imagery. Tracked sites and radius circles keep their latest-available-year status; the OSM infrastructure layers remain one dated snapshot.</p>
     </div>
     <div class="map-layout research-map-layout">
       <div class="infra-map-col">
+        <div class="map-year-head">
+          <div>
+            <div class="eyebrow">Map imagery</div>
+            <p class="muted small map-year-note" id="trendsMapImageryNote">Base imagery follows the focus year (2015–2019 dated Esri Wayback; 2020–2026 current Esri imagery). The 12 mapped OSM infrastructure layers are one dated snapshot and are not year-specific.</p>
+          </div>
+        </div>
         <div class="map-frame research-map" id="trendsMap"></div>
         <div class="infra-map-legend" id="trendsMapLegend" aria-label="Map layers and legend"></div>
       </div>

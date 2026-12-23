@@ -238,6 +238,160 @@ window.N1Research = (function () {
   }
 
   /* ----------------------------------------------------------------- maps */
+  var CURRENT_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+
+  /* Base-map imagery descriptors come from each built dataset's build.json
+     imagery block (Esri Wayback release/date/tile URL). The all-built-years view
+     and years with no built dataset use current Esri World Imagery instead. */
+  function normalizeImagery(imagery) {
+    var im = imagery || {};
+    var kind = String(im.kind || 'current').toLowerCase() === 'historical' ? 'historical' : 'current';
+    var year = im.year !== undefined && im.year !== null && im.year !== '' && isFinite(Number(im.year))
+      ? Number(im.year) : null;
+    var release = im.release !== undefined && im.release !== null && im.release !== '' ? String(im.release) : null;
+    var date = im.date || null;
+    var available = im.available !== undefined ? !!im.available : true;
+    var status = im.status || (kind === 'historical' ? 'ok' : 'current');
+    var tileUrl = (kind === 'historical' && im.tile_url) ? im.tile_url : (im.tile_url || CURRENT_TILE_URL);
+    var maxZoom = Number(im.max_zoom || 17);
+    if (!isFinite(maxZoom) || maxZoom < 1) maxZoom = 17;
+    var label = im.label || (kind === 'historical'
+      ? ((year || 'Built') + ' imagery · Wayback ' + (date || release || ''))
+      : (year && !available ? 'Current Esri imagery (no built dataset for ' + year + ')'
+        : (year ? 'Current Esri imagery' : 'Current Esri imagery · all built years')));
+    var attribution = im.attribution || ('Imagery &copy; Esri' +
+      (kind === 'historical' && date ? ' · Wayback ' + date : ''));
+    var note = im.note || '';
+    if (!note) {
+      if (kind === 'historical') {
+        note = 'Dated Esri Wayback release' + (release ? ' ' + release : '') + (date ? ' (' + date + ')' : '') +
+          ' from this year’s build. The 12 OSM infrastructure layers remain one dated snapshot.';
+      } else if (status === 'all_built_years' || !year) {
+        note = 'All built years are shown together, so current Esri imagery is used. Pick a built year (2015–2019) for that year’s dated Wayback imagery. OSM layers remain one dated snapshot.';
+      } else if (status === 'no_built_dataset' || !available) {
+        note = 'No built dataset exists for ' + (year || 'this year') + ', so no historical map is assigned; current Esri imagery is shown. OSM layers remain one dated snapshot.';
+      } else {
+        note = 'Current Esri imagery is used because this build recorded no historical imagery metadata. OSM layers remain one dated snapshot.';
+      }
+    }
+    return {
+      kind: kind,
+      status: status,
+      available: available,
+      is_year_specific: im.is_year_specific !== undefined ? !!im.is_year_specific : (kind === 'historical'),
+      year: year,
+      release: release,
+      date: date,
+      label: label,
+      note: note,
+      source: im.source || (kind === 'historical' ? 'Esri World Imagery Wayback' : 'Esri World Imagery'),
+      tile_url: tileUrl,
+      max_zoom: maxZoom,
+      attribution: attribution
+    };
+  }
+
+  function imageryBaseName(imagery) {
+    var im = normalizeImagery(imagery);
+    if (im.kind === 'historical') {
+      return 'Satellite · ' + (im.year ? im.year + ' imagery' : 'Wayback imagery');
+    }
+    if (im.year && !im.available) return 'Satellite · current (no ' + im.year + ' build)';
+    if (im.year) return 'Satellite · current';
+    return 'Satellite · current (all built years)';
+  }
+
+  function imageryNote(imagery) {
+    var im = normalizeImagery(imagery);
+    if (im.kind === 'historical') {
+      return 'Base imagery: ' + im.label + ' (dated Esri Wayback tiles' +
+        (im.release ? ', release ' + im.release : '') + ', from the ' + (im.year || 'built') + ' build). ' +
+        'The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+    }
+    if (im.year && !im.available) {
+      return 'Base imagery: current Esri World Imagery — no built dataset exists for ' + im.year +
+        ', so no ' + im.year + ' historical map is assigned. The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+    }
+    if (im.year) {
+      return 'Base imagery: current Esri World Imagery (no historical imagery metadata was recorded for ' +
+        im.year + '). The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+    }
+    return 'Base imagery: current Esri World Imagery (all built years are shown together). Pick a built year (2015–2019) for that year’s dated Esri Wayback imagery; the 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+  }
+
+  function ensureImageryBadge(reg) {
+    if (reg.imageryBadge) return reg.imageryBadge;
+    var Badge = L.Control.extend({
+      options: { position: 'bottomleft' },
+      onAdd: function () {
+        var div = L.DomUtil.create('div', 'map-imagery-badge leaflet-control');
+        div.setAttribute('role', 'status');
+        div.setAttribute('aria-live', 'polite');
+        L.DomEvent.disableClickPropagation(div);
+        L.DomEvent.disableScrollPropagation(div);
+        reg.imageryBadgeEl = div;
+        return div;
+      }
+    });
+    reg.imageryBadge = new Badge();
+    reg.imageryBadge.addTo(reg.map);
+    return reg.imageryBadge;
+  }
+
+  function updateImageryBadge(reg, imagery) {
+    ensureImageryBadge(reg);
+    var badgeEl = reg.imageryBadgeEl;
+    if (!badgeEl) return;
+    var im = normalizeImagery(imagery);
+    var stateClass = im.kind === 'historical' ? 'is-historical' : (im.available ? 'is-current' : 'is-missing');
+    badgeEl.className = 'map-imagery-badge leaflet-control ' + stateClass;
+    badgeEl.setAttribute('data-imagery-status', im.status);
+    badgeEl.setAttribute('data-imagery-kind', im.kind);
+    badgeEl.setAttribute('data-imagery-year', im.year === null ? '' : String(im.year));
+    badgeEl.setAttribute('data-imagery-release', im.release || '');
+    badgeEl.setAttribute('data-tile-url', im.tile_url);
+    badgeEl.innerHTML = '<span class="map-imagery-kicker">Base imagery</span>' +
+      '<strong class="map-imagery-label">' + esc(im.label) + '</strong>' +
+      '<span class="map-imagery-note">' + esc(im.note) + '</span>' +
+      '<span class="map-imagery-osm">OSM markers: dated snapshot (not year-specific)</span>';
+  }
+
+  function mapLayerControl(reg) {
+    var base = {};
+    base[reg.baseSatName || 'Satellite'] = reg.base.sat;
+    base['Streets'] = reg.base.streets;
+    var allOverlays = { 'Place names': reg.base.labels };
+    Object.keys(reg.layers || {}).forEach(function (k) { allOverlays[k] = reg.layers[k]; });
+    return L.control.layers(base, allOverlays, { collapsed: true });
+  }
+
+  function applyMapImagery(reg, imagery) {
+    if (!reg || !reg.map) return null;
+    var im = normalizeImagery(imagery);
+    var map = reg.map;
+    var current = reg.imagery || null;
+    var changed = !current || current.tile_url !== im.tile_url ||
+      current.max_zoom !== im.max_zoom || current.attribution !== im.attribution;
+    if (changed) {
+      var old = reg.base.sat;
+      var layer = L.tileLayer(im.tile_url, {
+        maxNativeZoom: im.max_zoom, maxZoom: 19, attribution: im.attribution, zIndex: 1
+      });
+      layer.addTo(map);
+      if (old && old !== layer && map.hasLayer(old)) map.removeLayer(old);
+      reg.base.sat = layer;
+    }
+    reg.imagery = im;
+    reg.baseSatName = imageryBaseName(im);
+    updateImageryBadge(reg, im);
+    if (reg.control && reg.layers) {
+      reg.control.remove();
+      reg.control = mapLayerControl(reg);
+      reg.control.addTo(map);
+    }
+    return im;
+  }
+
   function getMap(elId) {
     var el = document.getElementById(elId);
     if (!el) return null;
@@ -247,18 +401,22 @@ window.N1Research = (function () {
     }
     if (maps[elId]) return maps[elId];
     var map = L.map(el, { preferCanvas: true, scrollWheelZoom: true, zoomControl: true }).setView([23.4, 90.9], 8);
-    var sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19, attribution: 'Imagery &copy; Esri'
+    var sat = L.tileLayer(CURRENT_TILE_URL, {
+      maxNativeZoom: 17, maxZoom: 19, attribution: 'Imagery &copy; Esri', zIndex: 1
     });
     var streets = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19, attribution: 'Tiles &copy; Esri'
+      maxNativeZoom: 17, maxZoom: 19, attribution: 'Tiles &copy; Esri', zIndex: 1
     });
     var labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19
+      maxNativeZoom: 17, maxZoom: 19, zIndex: 2
     });
     sat.addTo(map);
     labels.addTo(map);
-    var reg = { map: map, base: { sat: sat, streets: streets, labels: labels }, layers: {}, control: null, elId: elId };
+    var reg = {
+      map: map, base: { sat: sat, streets: streets, labels: labels },
+      baseSatName: 'Satellite · current', imagery: null,
+      layers: {}, overlayDefaultOn: undefined, control: null, elId: elId
+    };
     maps[elId] = reg;
     setTimeout(function () { map.invalidateSize(); }, 160);
     return reg;
@@ -271,13 +429,13 @@ window.N1Research = (function () {
     Object.keys(reg.layers).forEach(function (k) { map.removeLayer(reg.layers[k]); });
     if (map.hasLayer(reg.base.labels)) map.removeLayer(reg.base.labels);
     reg.layers = overlays;
+    reg.overlayDefaultOn = defaultOn;
     map.addLayer(reg.base.labels);
     Object.keys(overlays).forEach(function (k) {
       if (defaultOn === undefined || defaultOn.indexOf(k) >= 0) overlays[k].addTo(map);
     });
-    var allOverlays = { 'Place names': reg.base.labels };
-    Object.keys(overlays).forEach(function (k) { allOverlays[k] = overlays[k]; });
-    reg.control = L.control.layers({ 'Satellite': reg.base.sat, 'Streets': reg.base.streets }, allOverlays, { collapsed: true }).addTo(map);
+    reg.control = mapLayerControl(reg);
+    reg.control.addTo(map);
   }
 
   function fitBounds(reg, coords, opts) {
@@ -663,6 +821,8 @@ window.N1Research = (function () {
     tooltipStyle: tooltipStyle, destroyChart: destroyChart, mountChart: mountChart,
     enableSorting: enableSorting, sortableHead: sortableHead,
     getMap: getMap, setMapLayers: setMapLayers, fitBounds: fitBounds, invalidate: invalidate,
+    CURRENT_TILE_URL: CURRENT_TILE_URL, normalizeImagery: normalizeImagery,
+    imageryBaseName: imageryBaseName, imageryNote: imageryNote, applyMapImagery: applyMapImagery,
     popupRow: popupRow, openDrawer: openDrawer, closeDrawer: closeDrawer,
     sharesHtml: sharesHtml, infraListHtml: infraListHtml, sourcesHtml: sourcesHtml,
     ensureInfraPane: ensureInfraPane, infraRenderer: infraRenderer,

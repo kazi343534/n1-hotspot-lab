@@ -1797,6 +1797,121 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(vd[str(y)]["state"], "no_built_dataset")
 
     # ------------------------------------------------------------- Feature 3
+    def test_year_imagery_catalog_uses_each_builds_wayback_tiles(self):
+        expected = {
+            2015: ("28163", "2015-12-16"), 2016: ("18966", "2016-12-20"),
+            2017: ("25521", "2017-11-16"), 2018: ("23448", "2018-12-14"),
+            2019: ("4756", "2019-12-12"),
+        }
+        cat = RA.year_imagery_catalog(self.bundle)
+        self.assertEqual(sorted(cat), sorted(["all"] + [str(y) for y in range(2015, 2027)]))
+        self.assertEqual(cat["all"]["kind"], "current")
+        self.assertEqual(cat["all"]["status"], "all_built_years")
+        self.assertEqual(cat["all"]["tile_url"], RA.CURRENT_IMAGERY_TILE_URL)
+        self.assertFalse(cat["all"]["is_year_specific"])
+        self.assertIn("current esri imagery", cat["all"]["label"].lower())
+        for y, (release, date) in expected.items():
+            im = cat[str(y)]
+            self.assertEqual(im["kind"], "historical")
+            self.assertEqual(im["status"], "ok")
+            self.assertEqual(im["release"], release)
+            self.assertEqual(im["date"], date)
+            self.assertEqual(im["year"], y)
+            self.assertTrue(im["available"])
+            self.assertTrue(im["is_year_specific"])
+            self.assertEqual(
+                im["tile_url"],
+                "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/"
+                + release + "/{z}/{y}/{x}",
+            )
+            self.assertEqual(im["max_zoom"], 17)
+            self.assertIn(str(y) + " imagery", im["label"])
+            self.assertIn(date, im["label"])
+        for y in range(2020, 2027):
+            im = cat[str(y)]
+            self.assertEqual(im["kind"], "current")
+            self.assertEqual(im["status"], "no_built_dataset")
+            self.assertFalse(im["available"])
+            self.assertFalse(im["is_year_specific"])
+            self.assertIsNone(im["release"])
+            self.assertEqual(im["tile_url"], RA.CURRENT_IMAGERY_TILE_URL)
+            self.assertIn(f"no built dataset for {y}", im["label"].lower())
+            self.assertIn("no historical map", im["note"].lower())
+        # Every built dataset exposes compact imagery metadata copied from its build.json.
+        ds_meta = {d["id"].split("-")[0]: d.get("imagery") or {} for d in self.bundle["datasets"]}
+        for y, (release, date) in expected.items():
+            self.assertEqual(ds_meta[str(y)].get("release"), release)
+            self.assertEqual(ds_meta[str(y)].get("date"), date)
+            self.assertEqual(ds_meta[str(y)].get("kind"), "historical")
+        # A built year with no recorded imagery metadata falls back to current imagery explicitly.
+        b = dict(self.bundle)
+        b["datasets"] = [dict(d, imagery={}) if d["id"].startswith("2016-") else d
+                         for d in self.bundle["datasets"]]
+        fb = RA.year_imagery_catalog(b)["2016"]
+        self.assertEqual((fb["kind"], fb["status"], fb["tile_url"]),
+                         ("current", "current_fallback", RA.CURRENT_IMAGERY_TILE_URL))
+
+    def test_research_map_payloads_carry_year_specific_imagery(self):
+        cat = RA.year_imagery_catalog(self.bundle)
+        f2 = RA.payload_hotspot_controls(self.bundle)
+        f2m = f2["map"]
+        self.assertEqual(f2m["year_imagery"], cat)
+        self.assertEqual(f2m["default_imagery"], cat["all"])
+        for y in range(2015, 2027):
+            self.assertEqual(f2m["year_views"][str(y)]["imagery"], cat[str(y)])
+        for y in range(2015, 2020):
+            self.assertEqual(f2m["year_views"][str(y)]["imagery"]["kind"], "historical")
+            notes = " ".join(f2m["year_views"][str(y)]["notes"])
+            self.assertIn("Base map for " + str(y), notes)
+            self.assertIn(cat[str(y)]["release"], notes)
+        for y in range(2020, 2027):
+            self.assertEqual(f2m["year_views"][str(y)]["imagery"]["status"], "no_built_dataset")
+            self.assertTrue(any("current Esri imagery" in n for n in f2m["year_views"][str(y)]["notes"]))
+        self.assertTrue(any("Base-map imagery follows the map year" in n for n in f2["notes"]))
+        # F2 controls-unavailable fallback still exposes the imagery catalog and per-year views.
+        b = dict(self.bundle)
+        b["controls"] = {"status": "unavailable", "reason": "No control-site file found."}
+        pf = RA.payload_hotspot_controls(b)
+        self.assertEqual(pf["map"]["year_imagery"], cat)
+        self.assertEqual(pf["map"]["default_imagery"], cat["all"])
+        self.assertEqual(pf["map"]["year_views"]["2015"]["imagery"]["release"], "28163")
+        self.assertEqual(pf["map"]["year_views"]["2023"]["imagery"]["status"], "no_built_dataset")
+        # F3: default focus year 2019 -> 2019 Wayback; changing focus year changes descriptor.
+        f3 = RA.payload_hotspot_trends(self.bundle)
+        self.assertEqual(f3["map"]["imagery"], cat["2019"])
+        self.assertEqual(f3["map"]["default_imagery"], cat["all"])
+        self.assertEqual(f3["map"]["year_imagery"], cat)
+        f3_2015 = RA.payload_hotspot_trends(self.bundle, year=2015)
+        self.assertEqual(f3_2015["map"]["imagery"]["release"], "28163")
+        self.assertEqual(f3_2015["map"]["imagery"]["year"], 2015)
+        f3_2023 = RA.payload_hotspot_trends(self.bundle, year=2023)
+        self.assertEqual(f3_2023["map"]["imagery"]["status"], "no_built_dataset")
+        self.assertEqual(f3_2023["map"]["imagery"]["tile_url"], RA.CURRENT_IMAGERY_TILE_URL)
+        self.assertEqual(f3_2023["map"]["imagery"]["year"], 2023)
+        self.assertTrue(any("Base-map imagery follows the selected focus year" in n for n in f3["notes"]))
+        # F4: all years -> current; 2018 -> 2018 Wayback; 2023 -> current with no built dataset.
+        f4 = RA.payload_infrastructure(self.bundle)
+        self.assertEqual(f4["map"]["imagery"], cat["all"])
+        self.assertEqual(f4["map"]["default_imagery"], cat["all"])
+        self.assertEqual(f4["map"]["year_imagery"], cat)
+        f4_2018 = RA.payload_infrastructure(self.bundle, year=2018)
+        self.assertEqual(f4_2018["map"]["imagery"], cat["2018"])
+        self.assertEqual(f4_2018["map"]["imagery"]["release"], "23448")
+        f4_2023 = RA.payload_infrastructure(self.bundle, year=2023)
+        self.assertEqual(f4_2023["map"]["imagery"]["status"], "no_built_dataset")
+        self.assertEqual(f4_2023["map"]["imagery"]["tile_url"], RA.CURRENT_IMAGERY_TILE_URL)
+        self.assertTrue(any("Base-map imagery follows the selected map year" in x for x in f4["limitations"]))
+        # The 12 OSM layers remain identical across years and modules while imagery changes.
+        for other in (f3_2015, f3_2023, f4_2018, f4_2023):
+            self.assertEqual(other["map"]["infra_layers"], f2m["infra_layers"])
+        # Infrastructure-unavailable fallback still carries imagery descriptors.
+        bu = dict(self.bundle)
+        bu["infra"] = {"status": "unavailable", "reason": "Infrastructure snapshot unavailable."}
+        f4u = RA.payload_infrastructure(bu, year=2016)
+        self.assertEqual(f4u["map"]["imagery"], cat["2016"])
+        self.assertEqual(f4u["map"]["default_imagery"], cat["all"])
+        self.assertEqual(f4u["map"]["year_imagery"], cat)
+
     def test_feature3_sites_status_and_rankings(self):
         p = RA.payload_hotspot_trends(self.bundle)
         h = p["headline"]
@@ -2549,13 +2664,17 @@ class FlaskResearchApiTests(unittest.TestCase):
         c2 = self.client.get("/research/hotspots-vs-controls").get_data(as_text=True)
         for marker in ("compareMapYearBar", "compareMapYearNote", "compareYearSummary",
                        "compareMapLegend", "compareMap",
-                       "All 12 mapped OSM infrastructure types are drawn with real geometry"):
+                       "All 12 mapped OSM infrastructure types are drawn with real geometry",
+                       "dated Esri Wayback", "current Esri World Imagery",
+                       "not year-specific"):
             self.assertIn(marker, c2)
         c4 = self.client.get("/research/infrastructure").get_data(as_text=True)
-        for marker in ("infraMapYearBar", "infraMapYearNote", "infraMap", "infraMapLegend"):
+        for marker in ("infraMapYearBar", "infraMapYearNote", "infraMap", "infraMapLegend",
+                       "dated Esri Wayback", "current Esri World Imagery"):
             self.assertIn(marker, c4)
         c3 = self.client.get("/research/hotspot-trends").get_data(as_text=True)
-        for marker in ("trendsMapLegend", "trendsMap"):
+        for marker in ("trendsMapLegend", "trendsMap", "trendsMapImageryNote",
+                       "dated Esri Wayback", "current Esri World Imagery"):
             self.assertIn(marker, c3)
         common = self.client.get("/static/js/research_common.js").get_data(as_text=True)
         for marker in ("function ensureInfraPane", "function infraRenderer",
@@ -2564,7 +2683,10 @@ class FlaskResearchApiTests(unittest.TestCase):
                        "function restackVectorLayers", "function mapYearBar",
                        'data-osm-feature=\"1\"',
                        "All 12 mapped infrastructure types are drawn with real point/line/polygon geometry",
-                       "tolerance: 5", "L.canvas({ pane: 'infraVectorPane'"):
+                       "tolerance: 5", "L.canvas({ pane: 'infraVectorPane'",
+                       "CURRENT_TILE_URL", "function normalizeImagery", "function imageryNote",
+                       "function applyMapImagery", "map-imagery-badge", "data-tile-url",
+                       "OSM markers: dated snapshot (not year-specific)", "zIndex: 2"):
             self.assertIn(marker, common)
         js2 = self.client.get("/static/js/research_compare.js").get_data(as_text=True)
         for marker in ("function mapViewFor", "function openPair", "compareMapYearBar",
@@ -2572,21 +2694,27 @@ class FlaskResearchApiTests(unittest.TestCase):
                        "buildInfraOverlay", "renderInfraLegend",
                        "Land cover (year-specific hotspot circle",
                        "latest-matched control — NOT year-specific",
-                       "is-control-latest", "not year-specific"):
+                       "is-control-latest", "not year-specific",
+                       "applyMapImagery", "imageryNote", "view.imagery", "Base map: "):
             self.assertIn(marker, js2)
         js3 = self.client.get("/static/js/research_trends.js").get_data(as_text=True)
         for marker in ("trendsMapLegend", "trendsInfraLayer_", "buildInfraOverlay",
-                       "renderInfraLegend", "restackVectorLayers", "infra_layers"):
+                       "renderInfraLegend", "restackVectorLayers", "infra_layers",
+                       "trendsMapImageryNote", "applyMapImagery", "Base imagery: "):
             self.assertIn(marker, js3)
         js4 = self.client.get("/static/js/research_infra.js").get_data(as_text=True)
         for marker in ("function renderMapYearBar", "infraMapYearBar", "infraMapYearNote",
-                       "R.mapYearBar", "no built dataset", "all built years"):
+                       "R.mapYearBar", "no built dataset", "all built years",
+                       "applyMapImagery", "Base map: ", "dated Esri Wayback release"):
             self.assertIn(marker, js4)
         css = self.client.get("/static/css/style.css").get_data(as_text=True)
         for marker in (".map-year-head", ".map-year-bar", ".map-year-chip",
                        ".map-year-chip.is-built", ".map-year-chip.is-missing",
                        ".map-year-chip.is-active", ".map-year-summary-body.is-missing",
-                       ".map-year-note", ".map-year-stats", ".drawer-side.is-control-latest"):
+                       ".map-year-note", ".map-year-stats", ".drawer-side.is-control-latest",
+                       ".map-imagery-badge", ".map-imagery-badge.is-historical",
+                       ".map-imagery-badge.is-missing", ".map-year-imagery-caveat",
+                       "pointer-events: none"):
             self.assertIn(marker, css)
 
     def test_existing_pages_and_routes_still_work(self):

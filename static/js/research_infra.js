@@ -364,7 +364,8 @@
       '<span class="legend-item"><i class="crash-swatch is-near"></i>Crashes within ' + R.fmtNum(thr) + ' m</span>' +
       '<span class="legend-item"><i class="crash-swatch is-far"></i>Crashes farther away</span>' +
       '<span class="legend-item"><span class="manual-legend-pin" aria-hidden="true"></span>Manual pin (not in OSM counts)</span>' +
-      '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span></div>';
+      '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span>' +
+      '<span class="legend-item muted">Base imagery: ' + R.esc(R.normalizeImagery((p.map || {}).imagery || (p.map || {}).default_imagery).label) + '</span></div>';
 
     Array.prototype.forEach.call(wrap.querySelectorAll('input[data-layer]'), function (box) {
       box.addEventListener('change', function () {
@@ -420,6 +421,19 @@
         ? activeRow.trusted : h.spatial_crashes_used;
       note.textContent = active + ' built dataset: ' + R.fmtNum(crashes) + ' trusted geocoded crash(es) in view. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
     }
+    var imagery = (p.map || {}).imagery || ((p.map || {}).year_imagery || {})[active] || (p.map || {}).default_imagery;
+    if (imagery) {
+      var im = R.normalizeImagery(imagery);
+      if (active === 'all') {
+        note.textContent += ' Base map: ' + im.label + ' — pick a built year (2015–2019) for that year’s dated Esri Wayback imagery.';
+      } else if (im.kind === 'historical') {
+        note.textContent += ' Base map: ' + im.label + ' — dated Esri Wayback release ' + (im.release || '') + ' from the ' + active + ' build.';
+      } else if (im.year && !im.available) {
+        note.textContent += ' Base map: ' + im.label + ' — no ' + active + ' historical map is assigned.';
+      } else {
+        note.textContent += ' Base map: ' + im.label + '.';
+      }
+    }
   }
 
   function renderMap(p) {
@@ -458,6 +472,7 @@
     var crashLayers = {};
     crashLayers['Crashes within threshold'] = nearLayer;
     crashLayers['Crashes farther away'] = farLayer;
+    R.applyMapImagery(reg, m.imagery || m.default_imagery || (m.year_imagery || {})['all']);
     R.setMapLayers(reg, crashLayers, Object.keys(crashLayers));
     state.crashNearLayer = nearLayer;
     state.crashFarLayer = farLayer;

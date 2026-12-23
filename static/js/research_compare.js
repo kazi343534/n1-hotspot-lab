@@ -157,7 +157,8 @@
         ranked_site_ids: [], matched_site_ids: [], unmatched_site_ids: [], filtered_out_site_ids: [],
         crash_count: (m.crashes || []).length,
         hotspots: m.hotspots || [], controls: m.controls || [], links: m.links || [],
-        crashes: m.crashes || [], notes: [], segmentation_note: m.segmentation_note || ''
+        crashes: m.crashes || [], notes: [], segmentation_note: m.segmentation_note || '',
+        imagery: m.default_imagery || (m.year_imagery || {})['all'] || null
       };
     }
     var v = (m.year_views || {})[String(yearKey)];
@@ -167,7 +168,8 @@
         active_pair_ids: [], active_pair_count: 0, ranked_site_count: 0,
         ranked_site_ids: [], matched_site_ids: [], unmatched_site_ids: [], filtered_out_site_ids: [],
         crash_count: 0, hotspots: [], controls: [], links: [], crashes: [],
-        notes: ['No built dataset exists for ' + yearKey + '. Nothing is estimated.'], segmentation_note: ''
+        notes: ['No built dataset exists for ' + yearKey + '. Nothing is estimated.'], segmentation_note: '',
+        imagery: (m.year_imagery || {})[String(yearKey)] || m.default_imagery || null
       };
     }
     var out = {};
@@ -304,6 +306,7 @@
     var m = p.map || {};
     var yLabel = isAll ? 'All built years' : String(view.year);
     var statusLabel = missing ? 'No built dataset' : 'Built dataset';
+    var imagery = view.imagery || (m.year_imagery || {})[isAll ? 'all' : String(view.year)] || m.default_imagery;
     function stat(label, value) {
       return '<span class="map-year-stat"><em>' + R.esc(label) + '</em><b>' + R.esc(value) + '</b></span>';
     }
@@ -321,7 +324,8 @@
         '<p class="map-year-caveat">Default view keeps all ' + (p.pairs || []).length +
         ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (2015–2019). ' +
         'Choose a year above to see that year\'s ranked hotspots, active pairs, crash dots and year-specific hotspot land cover. ' +
-        'Control land cover was segmented once using the matched hotspot\'s latest radius and imagery year, so it is not year-specific.</p>';
+        'Control land cover was segmented once using the matched hotspot\'s latest radius and imagery year, so it is not year-specific.</p>' +
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>';
     } else if (!missing) {
       html += '<div class="map-year-stats">' +
         stat('Active matched pairs', view.active_pair_count) +
@@ -338,7 +342,8 @@
         html += '<p class="map-year-caveat">' + R.esc(view.filtered_out_site_ids.length) + ' ranked site(s) for ' +
           R.esc(view.year) + ' are excluded by the current district / section / setting filters.</p>';
       }
-      html += '<p class="map-year-caveat">' + R.esc(view.segmentation_note || m.segmentation_note || '') + '</p>';
+      html += '<p class="map-year-caveat">' + R.esc(view.segmentation_note || m.segmentation_note || '') + '</p>' +
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>';
       if ((view.notes || []).length) {
         html += '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>';
       }
@@ -349,19 +354,24 @@
         '<p class="map-year-caveat map-year-caveat-strong">No built crash dataset covers ' + R.esc(view.year) +
         '. Hotspot, control, link and crash map layers are empty; nothing is interpolated or estimated. ' +
         'The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.</p>' +
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>' +
         ((view.notes || []).length ? '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>' : '');
     }
     html += '</div>';
     wrap.innerHTML = html;
     if (note) {
+      var im = R.normalizeImagery(imagery);
       if (isAll) {
         note.textContent = 'All built years (2015–2019): ' + (p.pairs || []).length + ' matched pairs and ' +
-          (m.crashes || []).length + ' trusted crashes. Year chips switch the map only; filters and statistical tables stay unchanged.';
+          (m.crashes || []).length + ' trusted crashes. Year chips switch the map only; filters and statistical tables stay unchanged. ' +
+          'Base map: ' + im.label + ' — pick a built year for that year’s dated Esri Wayback imagery.';
       } else if (missing) {
-        note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. Mapped OSM infrastructure remains visible.';
+        note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. Mapped OSM infrastructure remains visible. ' +
+          'Base map: current Esri imagery (no historical ' + view.year + ' map is assigned).';
       } else {
         note.textContent = view.year + ' built dataset: ' + view.active_pair_count + ' active matched pair(s), ' +
-          view.ranked_site_count + ' ranked hotspot site(s) and ' + view.crash_count + ' trusted crash(es) in view.';
+          view.ranked_site_count + ' ranked hotspot site(s) and ' + view.crash_count + ' trusted crash(es) in view. ' +
+          'Base map: ' + im.label + '.';
       }
     }
   }
@@ -380,6 +390,8 @@
         '<span class="legend-item"><i style="background:#e2542c;border-radius:50%;opacity:.62"></i>Crash in hotspot circle</span>' +
         '<span class="legend-item"><i style="background:#7c8580;border-radius:50%;opacity:.55"></i>Other trusted crash</span>';
     }
+    var legendImagery = R.normalizeImagery(view.imagery || (p.map || {}).default_imagery);
+    footer += '<span class="legend-item muted">Base imagery: ' + R.esc(legendImagery.label) + '</span>';
     footer += '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage · OSM infrastructure is not year-specific</span>';
     R.renderInfraLegend({
       wrap: wrap,
@@ -513,6 +525,7 @@
       'Pair links': links,
       'Crash dots': crashes
     };
+    R.applyMapImagery(reg, view.imagery || m.default_imagery || (m.year_imagery || {})['all']);
     R.setMapLayers(reg, layers, ['Hotspot sites', 'Matched controls', 'Pair links', 'Crash dots']);
     state.mapOrderLayers = [links, crashes, ctls, hots];
     restackCompareMap(reg);

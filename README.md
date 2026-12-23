@@ -449,6 +449,29 @@ point/line/polygon geometry, clickable feature popups, hover tooltips and a
 12-item show/hide legend; OSM infrastructure comes from the dated snapshot and
 is not year-specific.
 
+**Base imagery follows the map year on every research map (F2/F3/F4).** Each
+built year uses the dated Esri World Imagery Wayback tile URL recorded in its
+own `build.json` `imagery` block, so the satellite base changes when you switch
+years: 2015 release `28163` (2015-12-16), 2016 `18966` (2016-12-20), 2017
+`25521` (2017-11-16), 2018 `23448` (2018-12-14), 2019 `4756` (2019-12-12),
+served from
+`https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}`
+(max native zoom 17). Esri Wayback may HTTP-redirect a tile for an area whose
+imagery did not change to the earlier release that last updated that tile (for
+example, an unchanged 2016 tile can resolve to release `28163`); this is normal
+Wayback behaviour, while the request still carries that year's own release URL.
+The all-built-years view and years without a built dataset (2020–2026) use
+current Esri World Imagery — no historical map is fabricated for missing years. A badge on each map states the active imagery
+label, release/date or current/no-built-dataset reason, and that the OSM
+markers are a dated snapshot (not year-specific); the Leaflet base-layer
+control name also reflects the active imagery. The 12 OSM infrastructure
+layers are still drawn with the same real geometry, colors and clickable
+details in every year, because only one dated OSM snapshot exists — year-to-year
+physical change is inspected in the dated satellite imagery beneath the shared
+overlay. F2 switches imagery client-side with its year chips (no extra API
+request) from the payload's `year_imagery` catalog; F3 uses the focus year
+selected in its filter; F4 uses its synced year chips/selector (`map.imagery`).
+
 ### 3. Year-by-year hotspot change and ranking
 
 Hotspot rows are matched across years within 1 km into 22 sites and 33
@@ -469,7 +492,12 @@ click-through site profile drawer (yearly table, area vs hotspot chart, land
 cover, infrastructure, road geometry, crash categories). The tracked-sites map
 also draws all 12 mapped OSM infrastructure layers from the dated snapshot with
 real point/line/polygon geometry, clickable popups and the same 12-item legend,
-restacked underneath the tracked site markers and radius circles.
+restacked underneath the tracked site markers and radius circles. Its base
+imagery follows the focus year selected in the year filter: 2015–2019 use that
+year’s dated Esri Wayback tiles (for example 2015 release `28163`), while
+2020–2026 have no built dataset and use current Esri imagery with an explicit
+no-dataset note; tracked sites and radius circles remain at the latest
+available year.
 **“Disappeared” only means the site is not in the latest exported top list; it
 is not proof of safety**, and the site's real 1 km area crash counts stay
 visible.
@@ -570,7 +598,12 @@ district, category and hotspot filters are), a Leaflet map, and low-coverage
 warnings. The map has interactive year chips synced to the year selector (built
 2015–2019 and explicit “No built dataset” 2020–2026 states); the map title and
 caption state the active year, and a missing year keeps all 12 mapped
-infrastructure layers while crash dots stay empty. The map shows **all 12
+infrastructure layers while crash dots stay empty. Base imagery also follows
+the map year: built years use their own dated Esri Wayback tile URL (2015
+`28163` / 2015-12-16, 2016 `18966` / 2016-12-20, 2017 `25521` / 2017-11-16,
+2018 `23448` / 2018-12-14, 2019 `4756` / 2019-12-12), while the all-built-years
+view and 2020–2026 use current Esri World Imagery; manual pins are drawn on top
+in every year and remain excluded from OSM counts and statistics. The map shows **all 12
 infrastructure types at once** in distinct colours (2,531 mapped features plus
 449 context points = 2,980) with a legend below the map carrying exactly 12
 items, each with a checkbox and clickable count. All vector layers share one

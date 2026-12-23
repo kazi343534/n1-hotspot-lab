@@ -178,10 +178,12 @@
 
   function renderMap(p) {
     var reg = R.getMap('trendsMap');
+    var m = p.map || {};
+    var imagery = m.imagery || m.default_imagery || null;
+    var im = R.normalizeImagery(imagery);
     if (reg) {
       R.ensureInfraPane(reg.map);
       teardownTrendInfra(reg);
-      var m = p.map || {};
       var layersData = m.infra_layers || [];
       var overlay = R.buildInfraOverlay(reg, layersData, state.layerOn);
       state.infraGroups = overlay.groups;
@@ -212,6 +214,7 @@
         }
       });
       var layers = { 'Tracked sites': markers, 'Hotspot radius circles': circles };
+      R.applyMapImagery(reg, imagery);
       R.setMapLayers(reg, layers, ['Tracked sites', 'Hotspot radius circles']);
       state.mapOrderLayers = [circles, markers];
       restackTrendMap(reg);
@@ -226,7 +229,8 @@
           note: 'All 12 mapped OSM infrastructure types are drawn with real point/line/polygon geometry from the dated snapshot. Tick to show/hide a type; click any mapped feature for its name and OSM details.',
           footerHtml: '<span class="legend-item"><i style="background:#7c8580;border-radius:50%"></i>Tracked site (colour = status)</span>' +
             '<span class="legend-item"><i style="background:transparent;border:1.5px solid #7c8580;border-radius:50%"></i>Latest hotspot radius circle</span>' +
-            '<span class="legend-item muted">OSM infrastructure is not year-specific</span>',
+            '<span class="legend-item muted">Base imagery: ' + R.esc(im.label) + '</span>' +
+            '<span class="legend-item muted">OSM infrastructure is not year-specific (dated snapshot)</span>',
           onToggle: function (key, on) {
             var grp = state.infraGroupMap[key];
             if (!grp) return;
@@ -241,6 +245,23 @@
       if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
       else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
       else reg.map.setView([23.4, 90.9], 8);
+    }
+
+    var imageryNoteEl = el('trendsMapImageryNote');
+    if (imageryNoteEl) {
+      var h = p.headline || {};
+      var fy = h.focus_year;
+      var focusAvailable = !!h.focus_year_available;
+      var text = '';
+      if (fy !== null && fy !== undefined && !focusAvailable) {
+        text = 'Focus year ' + fy + ' has no built dataset. ' + R.imageryNote(imagery);
+      } else if (fy !== null && fy !== undefined) {
+        text = 'Focus year ' + fy + ' · ' + R.imageryNote(imagery) +
+          ' Tracked sites and radius circles keep their latest-available-year status.';
+      } else {
+        text = R.imageryNote(imagery);
+      }
+      imageryNoteEl.textContent = text;
     }
 
     // side list — order by status, then latest area crashes, then id

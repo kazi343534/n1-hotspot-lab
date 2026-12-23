@@ -1785,6 +1785,26 @@ tr.is-selected-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .map-year-caveat-strong { color: #7c3418; font-weight: 600; }
 .map-year-notes { margin: 5px 0 0; padding-left: 17px; font-size: 10.5px; line-height: 1.5; color: var(--muted); }
 .map-year-notes li::marker { color: var(--accent); }
+.map-year-imagery-caveat { color: var(--ink-soft); }
+/* base imagery badge (Leaflet control; clicks pass through to the map) */
+.map-imagery-badge {
+  pointer-events: none; display: flex; flex-direction: column; gap: 1px;
+  width: max-content; max-width: min(300px, calc(100vw - 78px));
+  margin: 0 0 4px 2px; padding: 6px 9px 7px;
+  border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 9px;
+  background: rgba(255, 253, 248, .95); box-shadow: 0 2px 10px rgba(18, 33, 30, .16);
+  font-family: var(--font-sans); color: var(--ink); line-height: 1.35;
+}
+.map-imagery-badge.is-historical { border-left-color: var(--teal); }
+.map-imagery-badge.is-missing { border-left-color: #c98a12; background: rgba(253, 248, 236, .96); }
+.map-imagery-kicker { font-size: 8.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.map-imagery-label { font-size: 11px; font-weight: 700; color: var(--ink); }
+.map-imagery-note { font-size: 9.5px; color: var(--ink-soft); }
+.map-imagery-osm { font-size: 9px; font-weight: 600; color: var(--muted); }
+@media (max-width: 640px) {
+  .map-imagery-badge { max-width: 220px; padding: 5px 7px 6px; }
+  .map-imagery-note { display: none; }
+}
 .infra-map-legend {
   margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line);
   border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sm);
