@@ -3,7 +3,10 @@
   'use strict';
 
   var R = window.N1Research;
-  var state = { data: null, seq: 0, ready: false, layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: [] };
+  var state = {
+    data: null, seq: 0, ready: false, layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: [],
+    viewSig: null, pendingRefit: true
+  };
   var YEARS = [];
   for (var y0 = 2015; y0 <= 2026; y0 += 1) YEARS.push(y0);
 
@@ -241,10 +244,15 @@
         });
       }
 
-      var coords = sites.map(function (s) { return [s.lat, s.lon]; });
-      if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
-      else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
-      else reg.map.setView([23.4, 90.9], 8);
+      // Only fit on first render or when a non-year filter changes. Changing
+      // the focus year keeps the user's current zoom and centre.
+      if (state.pendingRefit) {
+        var coords = sites.map(function (s) { return [s.lat, s.lon]; });
+        if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+        else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
+        else reg.map.setView([23.4, 90.9], 8);
+        state.pendingRefit = false;
+      }
     }
 
     var imageryNoteEl = el('trendsMapImageryNote');
@@ -261,7 +269,7 @@
       } else {
         text = R.imageryNote(imagery);
       }
-      imageryNoteEl.textContent = text;
+      imageryNoteEl.textContent = text + ' ' + R.ZOOM_VIEW_HINT;
     }
 
     // side list — order by status, then latest area crashes, then id
@@ -594,6 +602,12 @@
 
   function load() {
     var seq = ++state.seq;
+    var pf = params();
+    var sig = JSON.stringify([pf.status, pf.district, pf.section, pf.only]);
+    if (state.viewSig !== sig) {
+      state.viewSig = sig;
+      state.pendingRefit = true;
+    }
     var loading = el('trendsLoading');
     var errEl = el('trendsError');
     var content = el('trendsContent');
@@ -602,6 +616,10 @@
     R.api('/api/research/hotspot-trends', params()).then(function (data) {
       if (seq !== state.seq) return;
       initFilters(data);
+      // Filters now hold their initial values; record that signature so only
+      // real non-year filter changes (not the first load) mark a pending refit.
+      var cur = params();
+      state.viewSig = JSON.stringify([cur.status, cur.district, cur.section, cur.only]);
       show(loading, false);
       show(content, true);
       render(data);

@@ -203,7 +203,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/upload.js') }}"></script>
+<script src="{{ url_for('static', filename='js/upload.js') }}?v={{ asset_version }}"></script>
 <script>
   N1Upload.init({
     hasBuilds: {{ 'true' if datasets else 'false' }}

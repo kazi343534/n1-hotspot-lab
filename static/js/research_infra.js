@@ -12,7 +12,8 @@
     manualShapeGroup: null, manualMarkerGroup: null, draftGroup: null, placingGroup: null,
     manualMarkers: {}, draftMarker: null, rubberLine: null,
     placing: null, draft: null, draftRedrawn: false, editingId: null, formMode: null,
-    confirmDeleteId: null, manualSaving: false, mapClickBound: false
+    confirmDeleteId: null, manualSaving: false, mapClickBound: false,
+    viewSig: null, pendingRefit: true
   };
 
   var AXIS = {
@@ -413,7 +414,7 @@
     if (!note) return;
     var activeRow = find(catalog, function (c) { return String(c.year) === active; });
     if (active === 'all') {
-      note.textContent = 'All built years (2015–2019): crash dots follow every built year. Year chips switch the map year; 2020–2026 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot and are not year-specific.';
+      note.textContent = 'All built years (2015–2019, 2026): crash dots follow every built year. Year chips switch the map year; 2020–2025 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot and are not year-specific.';
     } else if (h.selected_year_missing || (activeRow && activeRow.available === false)) {
       note.textContent = 'No built dataset for ' + active + ': crash dots are empty and nothing is estimated. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
     } else {
@@ -425,7 +426,7 @@
     if (imagery) {
       var im = R.normalizeImagery(imagery);
       if (active === 'all') {
-        note.textContent += ' Base map: ' + im.label + ' — pick a built year (2015–2019) for that year’s dated Esri Wayback imagery.';
+        note.textContent += ' Base map: ' + im.label + ' — pick a built year (2015–2019, 2026) for that year’s dated Esri Wayback imagery.';
       } else if (im.kind === 'historical') {
         note.textContent += ' Base map: ' + im.label + ' — dated Esri Wayback release ' + (im.release || '') + ' from the ' + active + ' build.';
       } else if (im.year && !im.available) {
@@ -434,6 +435,7 @@
         note.textContent += ' Base map: ' + im.label + '.';
       }
     }
+    note.textContent += ' ' + R.ZOOM_VIEW_HINT;
   }
 
   function renderMap(p) {
@@ -494,13 +496,17 @@
     });
     restackVectorOrder(reg);
 
-    // Fit to the crashes in view (so filters zoom the map); if there are no
-    // crashes in view (e.g. an unbuilt year), fall back to all mapped features.
-    var coords = [];
-    crashes.forEach(function (cr) { coords.push([cr.lat, cr.lon]); });
-    if (!coords.length) coords = fitPts.slice();
-    if (coords.length) R.fitBounds(reg, coords, { padding: [26, 26], maxZoom: 12 });
-    else reg.map.setView([23.4, 90.9], 8);
+    // Fit to the crashes in view when a non-year filter changes (or on first
+    // render); switching only the year keeps the user's current zoom/centre.
+    // Without crashes in view (e.g. an unbuilt year), fit all mapped features.
+    if (state.pendingRefit) {
+      var coords = [];
+      crashes.forEach(function (cr) { coords.push([cr.lat, cr.lon]); });
+      if (!coords.length) coords = fitPts.slice();
+      if (coords.length) R.fitBounds(reg, coords, { padding: [26, 26], maxZoom: 12 });
+      else reg.map.setView([23.4, 90.9], 8);
+      state.pendingRefit = false;
+    }
 
     renderLegend(reg, p, layersData, selKey, thr);
     renderManualPinsOnMap();
@@ -2083,6 +2089,12 @@
 
   function load() {
     var seq = ++state.seq;
+    var pf = params();
+    var sig = JSON.stringify([pf.district, pf.category, pf.hotspot, pf.infra, pf.threshold]);
+    if (state.viewSig !== sig) {
+      state.viewSig = sig;
+      state.pendingRefit = true;
+    }
     var loading = el('infraLoading');
     var errEl = el('infraError');
     var content = el('infraContent');
@@ -2091,6 +2103,10 @@
     R.api('/api/research/infrastructure', params()).then(function (data) {
       if (seq !== state.seq) return;
       initFilters(data);
+      // Filters now hold their initial values; record that signature so only
+      // real non-year filter changes (not the first load) mark a pending refit.
+      var cur = params();
+      state.viewSig = JSON.stringify([cur.district, cur.category, cur.hotspot, cur.infra, cur.threshold]);
       show(loading, false);
       show(content, true);
       render(data);

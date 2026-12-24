@@ -588,6 +588,135 @@ def _sanitize(rows: list[dict]) -> list[dict]:
     return out
 
 
+# --------------------------------------------------------------------------- interactive map
+STREETMAP_CURRENT_TILE_URL = (
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+)
+
+
+def streetmap_imagery(imagery: dict | None) -> dict:
+    """Base-map descriptor embedded in a build's standalone interactive street map.
+
+    A build that resolved a dated Esri Wayback release uses that exact tile URL
+    (the same imagery as its close-ups and land-cover segmentation).  A build
+    without historical metadata falls back to current Esri World Imagery and
+    says so explicitly in the visible badge.
+    """
+    im = dict(imagery or {})
+    kind = str(im.get("kind") or "current").lower()
+    release = im.get("release")
+    date = im.get("date")
+    try:
+        max_zoom = int(im.get("max_zoom") or 17)
+    except (TypeError, ValueError):
+        max_zoom = 17
+    year = im.get("year")
+    try:
+        year = int(year) if year not in (None, "") else None
+    except (TypeError, ValueError):
+        year = None
+    if kind == "historical" and release not in (None, ""):
+        label = im.get("label") or (f"{year} imagery" if year else "Dated imagery")
+        if date and "Wayback" not in str(label):
+            label = f"{label} · Wayback {date}"
+        return {
+            "kind": "historical",
+            "status": im.get("status") or "ok",
+            "year": year,
+            "release": str(release),
+            "date": date,
+            "label": str(label),
+            "source": im.get("source") or "Esri World Imagery Wayback",
+            "tile_url": str(im.get("tile_url") or STREETMAP_CURRENT_TILE_URL),
+            "max_zoom": max_zoom,
+            "attribution": "Imagery &copy; Esri" + (f" · Wayback {date}" if date else ""),
+        }
+    return {
+        "kind": "current",
+        "status": im.get("status") or "current",
+        "year": year,
+        "release": None,
+        "date": None,
+        "label": str(im.get("label") or "Current Esri imagery"),
+        "source": im.get("source") or "Esri World Imagery",
+        "tile_url": STREETMAP_CURRENT_TILE_URL,
+        "max_zoom": max_zoom,
+        "attribution": "Imagery &copy; Esri",
+    }
+
+
+def build_streetmap_html(hs: list[dict], pts: list[dict], imagery: dict | None = None) -> str:
+    """Return the standalone Leaflet map HTML using the build's dated imagery."""
+    im = streetmap_imagery(imagery)
+    hs_json = _json.dumps(hs).replace("</", "<\\/")
+    pts_json = _json.dumps(pts).replace("</", "<\\/")
+    im_json = _json.dumps(im).replace("</", "<\\/")
+    is_hist = im["kind"] == "historical"
+    badge_class = "ib is-historical" if is_hist else "ib is-current"
+    year_attr = "" if im["year"] is None else str(im["year"])
+    release_attr = im.get("release") or ""
+    if is_hist:
+        badge_note = (
+            f"Dated Esri Wayback tiles · release {release_attr}"
+            + (f" ({im['date']})" if im.get("date") else "")
+            + ". Esri reuses unchanged tiles, so some years or low zoom levels can look identical — zoom in for detail."
+        )
+    else:
+        badge_note = "No dated historical imagery was recorded for this build, so current Esri imagery is shown."
+    badge = (
+        '<div id="imgBadge" class="' + badge_class + '" role="status"'
+        ' data-imagery-status="' + _html.escape(str(im["status"]), quote=True) + '"'
+        ' data-imagery-kind="' + _html.escape(im["kind"], quote=True) + '"'
+        ' data-imagery-year="' + _html.escape(year_attr, quote=True) + '"'
+        ' data-imagery-release="' + _html.escape(release_attr, quote=True) + '"'
+        ' data-tile-url="' + _html.escape(im["tile_url"], quote=True) + '">'
+        '<span class="ib-k">Base imagery</span>'
+        '<strong class="ib-l">' + _html.escape(im["label"]) + '</strong>'
+        '<span class="ib-n">' + _html.escape(badge_note) + '</span></div>'
+    )
+    page = """<!doctype html><html><head><meta charset="utf-8"><title>N1 crash hotspots</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>html,body,#m{height:100%;margin:0}.rk{background:#ff5a1f;color:#fff;border:2px solid #fff;border-radius:50%;
+text-align:center;font:700 14px/26px sans-serif;width:26px;height:26px;box-shadow:0 0 4px rgba(0,0,0,.6)}
+.lg{background:#fff;padding:8px 10px;font:12px sans-serif;line-height:1.6;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.ib{position:absolute;z-index:1000;top:10px;left:56px;max-width:min(320px,calc(100vw - 76px));display:flex;flex-direction:column;gap:1px;
+padding:6px 9px 7px;border:1px solid #cfc8b8;border-left:3px solid #146b5e;border-radius:8px;background:rgba(255,253,248,.95);
+box-shadow:0 2px 10px rgba(0,0,0,.18);font:11px/1.35 sans-serif;color:#12211e;pointer-events:none}
+.ib.is-current{border-left-color:#e2542c}.ib-k{font-size:8px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6f7a74}
+.ib-l{font-size:11px}.ib-n{font-size:9px;color:#3d4a45}</style></head>
+<body><div id="m"></div>__BADGE__<script>
+var H=__H__, P=__P__, IM=__IM__;
+var m=L.map('m',{preferCanvas:true});
+var sat=L.tileLayer(IM.tile_url,{maxNativeZoom:IM.max_zoom,maxZoom:19,attribution:IM.attribution}).addTo(m);
+var names=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+ {maxNativeZoom:17,maxZoom:19}).addTo(m);
+var streets=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+ {maxNativeZoom:17,maxZoom:19,attribution:'Tiles &copy; Esri'});
+var gHot=L.layerGroup().addTo(m), gBad=L.layerGroup().addTo(m), gOk=L.layerGroup().addTo(m);
+H.forEach(function(h){
+ L.circle([h.lat,h.lon],{radius:h.r,color:'#ff5a1f',weight:2.5,fillColor:'#ff5a1f',fillOpacity:0.2}).bindPopup(h.info).addTo(gHot);
+ L.marker([h.lat,h.lon],{icon:L.divIcon({className:'',html:'<div class="rk">'+h.rank+'</div>',iconSize:[26,26],iconAnchor:[13,13]})})
+  .bindPopup(h.info).bindTooltip(h.title).addTo(gHot);});
+var all=[];
+P.forEach(function(p){
+ var mk=L.circleMarker([p.lat,p.lon],{radius:p.ok?4:3.5,color:p.ok?'#000':'#fff',weight:p.ok?0.8:1.2,
+  fillColor:p.ok?'#fde047':'#fff',fillOpacity:p.ok?0.95:0.15}).bindPopup(p.info);
+ (p.ok?gOk:gBad).addLayer(mk); all.push([p.lat,p.lon]);});
+if(all.length){m.fitBounds(all,{padding:[30,30]});}else{m.setView([23.2,91.2],8);}
+var baseName='Satellite · '+(IM.kind==='historical'?(IM.year?IM.year+' imagery':'dated'):'current');
+var baseLayers={};baseLayers[baseName]=sat;baseLayers['Streets']=streets;
+L.control.layers(baseLayers,{'Place names':names,'Hotspot circles':gHot,'Crashes (reliable)':gOk,'Crashes (needs checking)':gBad},{collapsed:false}).addTo(m);
+L.control.scale({imperial:false}).addTo(m);
+var lg=L.control({position:'bottomleft'});lg.onAdd=function(){var d=L.DomUtil.create('div','lg');
+d.innerHTML='<b>N1 crash hotspots</b> ('+P.length+' crashes)<br><span style="color:#ff5a1f">&#9679;</span> numbered circle = hotspot, true radius<br>'+
+'<span style="color:#c9a800">&#9679;</span> crash, reliable location<br><span style="color:#777">&#9675;</span> crash, location needs checking<br>Click any dot for details';return d;};lg.addTo(m);
+</script></body></html>"""
+    return (page.replace("__H__", hs_json).replace("__P__", pts_json)
+                .replace("__IM__", im_json).replace("__BADGE__", badge))
+
+
 # --------------------------------------------------------------------------- build
 def build_hotspots(
     csv_path: str,
@@ -961,39 +1090,7 @@ def build_hotspots(
             info=_html.escape(f"{r.village_area} | {r.deaths} dead, {r.injuries} injured | {r.accident_date}{hr}"),
         ))
 
-    page = """<!doctype html><html><head><meta charset="utf-8"><title>N1 crash hotspots</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#m{height:100%;margin:0}.rk{background:#ff5a1f;color:#fff;border:2px solid #fff;border-radius:50%;
-text-align:center;font:700 14px/26px sans-serif;width:26px;height:26px;box-shadow:0 0 4px rgba(0,0,0,.6)}
-.lg{background:#fff;padding:8px 10px;font:12px sans-serif;line-height:1.6;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.3)}</style></head>
-<body><div id="m"></div><script>
-var H=__H__, P=__P__;
-var m=L.map('m',{preferCanvas:true});
-var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
- {maxNativeZoom:17,maxZoom:19,attribution:'Imagery &copy; Esri'}).addTo(m);
-var names=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
- {maxNativeZoom:17,maxZoom:19}).addTo(m);
-var streets=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
- {maxNativeZoom:17,maxZoom:19,attribution:'Tiles &copy; Esri'});
-var gHot=L.layerGroup().addTo(m), gBad=L.layerGroup().addTo(m), gOk=L.layerGroup().addTo(m);
-H.forEach(function(h){
- L.circle([h.lat,h.lon],{radius:h.r,color:'#ff5a1f',weight:2.5,fillColor:'#ff5a1f',fillOpacity:0.2}).bindPopup(h.info).addTo(gHot);
- L.marker([h.lat,h.lon],{icon:L.divIcon({className:'',html:'<div class="rk">'+h.rank+'</div>',iconSize:[26,26],iconAnchor:[13,13]})})
-  .bindPopup(h.info).bindTooltip(h.title).addTo(gHot);});
-var all=[];
-P.forEach(function(p){
- var mk=L.circleMarker([p.lat,p.lon],{radius:p.ok?4:3.5,color:p.ok?'#000':'#fff',weight:p.ok?0.8:1.2,
-  fillColor:p.ok?'#fde047':'#fff',fillOpacity:p.ok?0.95:0.15}).bindPopup(p.info);
- (p.ok?gOk:gBad).addLayer(mk); all.push([p.lat,p.lon]);});
-if(all.length){m.fitBounds(all,{padding:[30,30]});}else{m.setView([23.2,91.2],8);}
-L.control.layers({'Satellite':sat,'Streets':streets},{'Place names':names,'Hotspot circles':gHot,'Crashes (reliable)':gOk,'Crashes (needs checking)':gBad},{collapsed:false}).addTo(m);
-L.control.scale({imperial:false}).addTo(m);
-var lg=L.control({position:'bottomleft'});lg.onAdd=function(){var d=L.DomUtil.create('div','lg');
-d.innerHTML='<b>N1 crash hotspots</b> ('+P.length+' crashes)<br><span style="color:#ff5a1f">&#9679;</span> numbered circle = hotspot, true radius<br>'+
-'<span style="color:#c9a800">&#9679;</span> crash, reliable location<br><span style="color:#777">&#9675;</span> crash, location needs checking<br>Click any dot for details';return d;};lg.addTo(m);
-</script></body></html>""".replace("__H__", _json.dumps(hs)).replace("__P__", _json.dumps(pts))
+    page = build_streetmap_html(hs, pts, imagery)
     with open(here("n1_hotspot_streetmap.html"), "w", encoding="utf-8") as f:
         f.write(page)
 

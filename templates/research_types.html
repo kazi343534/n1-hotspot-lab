@@ -145,6 +145,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
-<script src="{{ url_for('static', filename='js/research_types.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_common.js') }}?v={{ asset_version }}"></script>
+<script src="{{ url_for('static', filename='js/research_types.js') }}?v={{ asset_version }}"></script>
 {% endblock %}

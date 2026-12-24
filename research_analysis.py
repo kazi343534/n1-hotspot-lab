@@ -58,6 +58,7 @@ CURRENT_IMAGERY_TILE_URL = (
 # --------------------------------------------------------------------------- rules
 SITE_MATCH_KM = 1.0              # hotspot rows within 1 km are the same site
 SITE_AREA_RADIUS_KM = 1.0        # fixed 1 km catchment for site area crash counts
+LEGACY_SITE_MAX_YEAR = 2019      # years used to number the fixed control snapshot's S01–S22 sites
 CATCHMENTS_M = (250, 500, 1000)  # location-level road/infrastructure catchments
 PRIMARY_CATCHMENT_M = 500
 THRESHOLDS_M = (100, 250, 500, 1000)
@@ -575,7 +576,30 @@ def _cluster_hotspots(hotspots: list[dict], match_km: float = SITE_MATCH_KM) -> 
         if prev is None or h["crashes"] > prev["crashes"]:
             best["members"][str(h["year"])] = h
 
-    clusters.sort(key=lambda st: (-round(st["lat"], 4), st["lon"]))
+    # Stable site numbering: the fixed research snapshot in control_sites.json
+    # was matched against the 2015–2019 cluster set (S01–S22, ordered north to
+    # south by their 2015–2019 weighted centroid).  Later datasets (e.g. 2026)
+    # can add members to those sites or add brand-new sites; they must not
+    # renumber the historical sites or their matched controls would silently
+    # point at different places.  Sort historical clusters by their legacy
+    # centroid and append newer-only clusters afterwards.
+    def _legacy_anchor(st):
+        legacy = [m for y, m in st["members"].items() if int(y) <= LEGACY_SITE_MAX_YEAR]
+        if not legacy:
+            return None
+        weights = [max(1, int(m.get("crashes") or 1)) for m in legacy]
+        total = float(sum(weights))
+        llat = sum(float(m["lat"]) * w for m, w in zip(legacy, weights)) / total
+        llon = sum(float(m["lon"]) * w for m, w in zip(legacy, weights)) / total
+        return (llat, llon)
+
+    def _sort_key(st):
+        anchor = _legacy_anchor(st)
+        if anchor is not None:
+            return (0, -round(anchor[0], 4), anchor[1])
+        return (1, -round(st["lat"], 4), st["lon"])
+
+    clusters.sort(key=_sort_key)
     sites: list[dict] = []
     for idx, st in enumerate(clusters, 1):
         members = dict(sorted(st["members"].items(), key=lambda kv: int(kv[0])))
@@ -589,11 +613,20 @@ def _cluster_hotspots(hotspots: list[dict], match_km: float = SITE_MATCH_KM) -> 
         ps_counts = Counter(m["police_station"] for m in members.values() if m["police_station"])
         peak_crashes = max(int(m["crashes"]) for m in members.values())
         peak_year = max(years, key=lambda y: (int(members[str(y)]["crashes"]), y))
-        sec = section_for_lat(st["lat"])
+        # Keep the fixed control snapshot's matching variables (section and
+        # urban/rural setting) anchored to the 2015–2019 site location for
+        # historical sites.  Later members can nudge the combined centroid by
+        # tens of metres (S11 crosses the 3-POI urban threshold), which would
+        # otherwise invalidate the 1:1 district + section + setting pairing.
+        anchor = _legacy_anchor(st)
+        anchor_lat, anchor_lon = anchor if anchor is not None else (st["lat"], st["lon"])
+        sec = section_for_lat(anchor_lat)
         sites.append({
             "id": f"S{idx:02d}",
             "lat": round(st["lat"], 6),
             "lon": round(st["lon"], 6),
+            "anchor_lat": round(anchor_lat, 6),
+            "anchor_lon": round(anchor_lon, 6),
             "name": latest["main_place"] or first["main_place"],
             "district": district,
             "police_station": latest["police_station"] or (ps_counts.most_common(1)[0][0] if ps_counts else ""),
@@ -1373,7 +1406,7 @@ def _enrich_sites(sites: list[dict], events: pd.DataFrame, available_years: list
     for st in sites:
         st["infra"] = infra_counts_at(st["lat"], st["lon"], infra)
         st["road_geometry"] = road_geometry(st["lat"], st["lon"], road)
-        proxy = urban_proxy(st["lat"], st["lon"], infra)
+        proxy = urban_proxy(st.get("anchor_lat", st["lat"]), st.get("anchor_lon", st["lon"]), infra)
         st["setting"] = proxy.get("setting", "unknown")
         st["setting_detail"] = proxy
         status = compute_site_status(st, latest_year, available_years)
@@ -1752,14 +1785,42 @@ def _imagery_for_year(year: int, meta: dict | None) -> dict:
     }
 
 
+def dataset_imagery_descriptor(ds: dict) -> dict:
+    """Base-imagery descriptor for one stored dataset from its build.json metadata.
+
+    Used by the standalone year pages and the main Compare map so they show the
+    same dated Esri Wayback release recorded for that build instead of current
+    imagery. A dataset whose build recorded no historical metadata falls back to
+    current Esri imagery with an explicit ``current_fallback`` status.
+    """
+    meta = ds.get("imagery")
+    if not meta:
+        meta = (ds.get("build") or {}).get("imagery") or {}
+    y0, y1 = _dataset_years_range(ds)
+    year = int(y0) if y0 is not None else (int(y1) if y1 is not None else None)
+    if year is None:
+        return _current_imagery_base(
+            None, True, "all_built_years", "Current Esri imagery · all built years",
+            "No dataset year is recorded for this build, so current Esri imagery is used.",
+        )
+    if not meta:
+        return _current_imagery_base(
+            year, True, "current_fallback", "Current Esri imagery",
+            f"No dated historical imagery metadata was recorded for {year}; "
+            "current Esri imagery is used.",
+        )
+    return _imagery_for_year(year, meta)
+
+
 def year_imagery_catalog(bundle: dict) -> dict:
     """Year-keyed base-map descriptors for the research maps.
 
     ``all`` is the current Esri base map used when every built year is shown
-    together.  Each built year (2015–2019) gets the dated Esri Wayback tile URL
-    recorded in its own build.json (the same imagery used for its land-cover
-    segmentation).  Years with no built dataset (2020–2026) explicitly use the
-    current base map and are never assigned a fabricated historical map.
+    together.  Each built year (2015–2019, 2026 in the current store) gets the
+    dated Esri Wayback tile URL recorded in its own build.json (the same imagery
+    used for its land-cover segmentation).  Years with no built dataset
+    (2020–2025 in the current store) explicitly use the current base map and
+    are never assigned a fabricated historical map.
     """
     available = {int(y) for y in (bundle.get("available_years") or [])}
     by_year: dict[int, dict] = {}
@@ -1779,7 +1840,7 @@ def year_imagery_catalog(bundle: dict) -> dict:
         "all": _current_imagery_base(
             None, True, "all_built_years", "Current Esri imagery · all built years",
             "All built years are shown together, so the base map is current Esri imagery. "
-            "Choose one built year (2015–2019) for that year's dated Esri Wayback imagery.",
+            "Choose one built year (2015–2019, 2026) for that year's dated Esri Wayback imagery.",
         )
     }
     for y in YEARS:
@@ -2384,9 +2445,9 @@ def payload_hotspot_trends(bundle: dict, year=None, status=None, district=None,
     year_imagery = year_imagery_catalog(bundle)
     focus_imagery = (year_imagery.get(str(focus_year)) if focus_year is not None else None) or year_imagery["all"]
     notes.append(
-        "Base-map imagery follows the selected focus year: 2015–2019 each use that year's dated Esri World "
-        "Imagery Wayback tile URL from their build.json; 2020–2026 have no built dataset and use current Esri "
-        "imagery without inventing a historical map. The 12 mapped OSM infrastructure layers are one dated "
+        "Base-map imagery follows the selected focus year: 2015–2019 and 2026 each use that year's dated Esri "
+        "World Imagery Wayback tile URL from their build.json; 2020–2025 have no built dataset and use current "
+        "Esri imagery without inventing a historical map. The 12 mapped OSM infrastructure layers are one dated "
         "snapshot and are not year-specific."
     )
     if _selected_year_missing(bundle, focus_year) and focus_year is not None:
@@ -2890,8 +2951,8 @@ def payload_infrastructure(bundle: dict, year=None, district=None, category=None
         f"({excluded_untrusted} untrusted geocode, {excluded_invalid} invalid coordinates).",
         "Trends ignore the year filter; all other filters apply. Years without a built dataset are shown as 'No data'.",
         "An accident type near a feature describes where crashes happen — it does not estimate what would change if the feature were removed or added.",
-        "Base-map imagery follows the selected map year: built years (2015–2019) use that year's dated Esri World Imagery "
-        "Wayback tile URL recorded in its own build.json, while the all-built-years view and missing years (2020–2026) "
+        "Base-map imagery follows the selected map year: built years (2015–2019, 2026) use that year's dated Esri World Imagery "
+        "Wayback tile URL recorded in its own build.json, while the all-built-years view and missing years (2020–2025) "
         "use current Esri imagery. The 12 mapped OSM infrastructure layers are the same dated snapshot in every year "
         "and are not year-specific.",
     ]
@@ -3647,15 +3708,15 @@ def payload_hotspot_controls(bundle: dict, district=None, section=None, setting=
     if not pairs:
         notes.insert(0, "No matched pairs satisfy the current filters.")
     notes.append(
-        "The map offers year-by-year views for 2015–2026. Built years (2015–2019) show only trusted crashes "
+        "The map offers year-by-year views for 2015–2026. Built years (2015–2019, 2026) show only trusted crashes "
         "and ranked hotspots from that year; unmatched ranked sites are listed but not paired. Missing years "
-        "(2020–2026) have no built dataset, so hotspot, control, link and crash layers are empty and nothing "
+        "(2020–2025) have no built dataset, so hotspot, control, link and crash layers are empty and nothing "
         "is estimated. The 12 mapped OSM infrastructure layers are shown in every view from the dated snapshot."
     )
     notes.append(
-        "Base-map imagery follows the map year: each built year (2015–2019) uses that year's dated Esri World "
+        "Base-map imagery follows the map year: each built year (2015–2019, 2026) uses that year's dated Esri World "
         "Imagery Wayback tile URL recorded in its own build.json, while the all-built-years view and missing "
-        "years (2020–2026) use current Esri imagery. The 12 OSM infrastructure layers are the same dated "
+        "years (2020–2025) use current Esri imagery. The 12 OSM infrastructure layers are the same dated "
         "snapshot in every year view, so facility markers themselves are not year-specific."
     )
 

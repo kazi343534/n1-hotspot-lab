@@ -99,9 +99,22 @@
 </nav>
 
 <section class="tab-panel is-active" id="tab-map" data-panel="map" role="tabpanel">
+  {% set live_im = imagery_desc %}
   <div class="map-layout">
-    <div class="map-frame">
-      <iframe title="Interactive hotspot map for {{ ds.label }}" src="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.streetmap_html) }}" loading="lazy"></iframe>
+    <div class="live-map-col">
+      <div class="map-frame">
+        <iframe title="Interactive hotspot map for {{ ds.label }}" src="{{ url_for('serve_output', dataset_id=ds.id, filename=b.outputs.streetmap_html) }}?v={{ asset_version }}" loading="lazy"></iframe>
+      </div>
+      <p class="imagery-line live-map-imagery" id="liveMapImageryNote"
+         data-imagery-status="{{ live_im.status }}" data-imagery-kind="{{ live_im.kind }}"
+         data-imagery-year="{{ live_im.year if live_im.year is not none else '' }}"
+         data-imagery-release="{{ live_im.release or '' }}" data-tile-url="{{ live_im.tile_url }}">
+        {% if live_im.kind == 'historical' and live_im.release %}
+        Base imagery: {{ live_im.label }} — dated Esri Wayback tiles (release {{ live_im.release }}{% if live_im.date %}, {{ live_im.date }}{% endif %}). Hotspot circles and crash points stay the same across years; switch to another year to compare its dated base map.
+        {% else %}
+        Base imagery: {{ live_im.label }} — no dated historical release was recorded for this build, so current Esri imagery is shown.
+        {% endif %}
+      </p>
     </div>
     <aside class="side-card">
       <div class="side-card-head">
@@ -630,7 +643,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/year.js') }}"></script>
+<script src="{{ url_for('static', filename='js/year.js') }}?v={{ asset_version }}"></script>
 <script>
   N1Year.init({
     datasetId: {{ ds.id|tojson }},

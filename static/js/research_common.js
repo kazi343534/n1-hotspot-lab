@@ -239,6 +239,7 @@ window.N1Research = (function () {
 
   /* ----------------------------------------------------------------- maps */
   var CURRENT_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  var ZOOM_VIEW_HINT = 'Your zoom and centre are kept when you switch year or base imagery; Esri Wayback reuses unchanged tiles, so nearby years can look identical at low zoom — zoom in for the latest detail each dated release actually has.';
 
   /* Base-map imagery descriptors come from each built dataset's build.json
      imagery block (Esri Wayback release/date/tile URL). The all-built-years view
@@ -267,7 +268,7 @@ window.N1Research = (function () {
         note = 'Dated Esri Wayback release' + (release ? ' ' + release : '') + (date ? ' (' + date + ')' : '') +
           ' from this year’s build. The 12 OSM infrastructure layers remain one dated snapshot.';
       } else if (status === 'all_built_years' || !year) {
-        note = 'All built years are shown together, so current Esri imagery is used. Pick a built year (2015–2019) for that year’s dated Wayback imagery. OSM layers remain one dated snapshot.';
+        note = 'All built years are shown together, so current Esri imagery is used. Pick a built year (2015–2019, 2026) for that year’s dated Wayback imagery. OSM layers remain one dated snapshot.';
       } else if (status === 'no_built_dataset' || !available) {
         note = 'No built dataset exists for ' + (year || 'this year') + ', so no historical map is assigned; current Esri imagery is shown. OSM layers remain one dated snapshot.';
       } else {
@@ -316,7 +317,7 @@ window.N1Research = (function () {
       return 'Base imagery: current Esri World Imagery (no historical imagery metadata was recorded for ' +
         im.year + '). The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
     }
-    return 'Base imagery: current Esri World Imagery (all built years are shown together). Pick a built year (2015–2019) for that year’s dated Esri Wayback imagery; the 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+    return 'Base imagery: current Esri World Imagery (all built years are shown together). Pick a built year (2015–2019, 2026) for that year’s dated Esri Wayback imagery; the 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
   }
 
   function ensureImageryBadge(reg) {
@@ -441,6 +442,20 @@ window.N1Research = (function () {
   function fitBounds(reg, coords, opts) {
     if (!reg || !coords || !coords.length) { if (reg) reg.map.setView([23.4, 90.9], 8); return; }
     try { reg.map.fitBounds(coords, opts || { padding: [34, 34], maxZoom: 13 }); } catch (e) { /* ignore */ }
+  }
+
+  /* Fit only on the first render. Later re-renders (switching the dated map
+     year or base imagery) must keep the user's current zoom and centre. */
+  function fitBoundsOnce(reg, coords, opts) {
+    if (!reg || !reg.map) return false;
+    if (reg.viewInitialized) return false;
+    fitBounds(reg, coords, opts);
+    reg.viewInitialized = true;
+    return true;
+  }
+
+  function resetView(reg) {
+    if (reg) reg.viewInitialized = false;
   }
 
   function invalidate(elId) {
@@ -820,8 +835,9 @@ window.N1Research = (function () {
     statusBadge: statusBadge, availBadge: availBadge, pctCell: pctCell,
     tooltipStyle: tooltipStyle, destroyChart: destroyChart, mountChart: mountChart,
     enableSorting: enableSorting, sortableHead: sortableHead,
-    getMap: getMap, setMapLayers: setMapLayers, fitBounds: fitBounds, invalidate: invalidate,
-    CURRENT_TILE_URL: CURRENT_TILE_URL, normalizeImagery: normalizeImagery,
+    getMap: getMap, setMapLayers: setMapLayers, fitBounds: fitBounds,
+    fitBoundsOnce: fitBoundsOnce, resetView: resetView, invalidate: invalidate,
+    CURRENT_TILE_URL: CURRENT_TILE_URL, ZOOM_VIEW_HINT: ZOOM_VIEW_HINT, normalizeImagery: normalizeImagery,
     imageryBaseName: imageryBaseName, imageryNote: imageryNote, applyMapImagery: applyMapImagery,
     popupRow: popupRow, openDrawer: openDrawer, closeDrawer: closeDrawer,
     sharesHtml: sharesHtml, infraListHtml: infraListHtml, sourcesHtml: sourcesHtml,

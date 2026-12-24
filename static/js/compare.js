@@ -3,9 +3,14 @@
   'use strict';
 
   var N = window.N1;
+  var R = window.N1Research;
   var opts = null;
-  var state = { matchKm: 2, recurringOnly: true, data: null };
+  var state = {
+    matchKm: 2, recurringOnly: true, data: null,
+    imageryDatasetId: null, viewInitialized: false, lastBounds: []
+  };
   var chart = null;
+  var mapReg = null;
   var map = null;
   var mapLayers = {};
   var mapReady = false;
@@ -31,6 +36,8 @@
       state.recurringOnly = ev.target.checked;
       if (state.data) renderGroupTable(state.data);
     });
+    var fitBtn = document.getElementById('compareFitView');
+    if (fitBtn) fitBtn.addEventListener('click', fitView);
 
     fetchData();
   }
@@ -113,10 +120,17 @@
     if (ranks) ranks.innerHTML = '';
     var legend = document.getElementById('mapLegend');
     if (legend) legend.innerHTML = '';
+    var bar = document.getElementById('compareImageryBar');
+    if (bar) bar.innerHTML = '';
+    var inote = document.getElementById('compareImageryNote');
+    if (inote) inote.textContent = 'Select at least one year to load its dated Esri Wayback base imagery.';
     Object.keys(mapLayers).forEach(function (id) {
-      if (mapLayers[id]) map.removeLayer(mapLayers[id]);
+      if (mapLayers[id] && map) map.removeLayer(mapLayers[id]);
     });
     mapLayers = {};
+    state.imageryDatasetId = null;
+    state.viewInitialized = false;
+    state.lastBounds = [];
   }
 
   /* ------------------------------------------------------------------ stats */
@@ -197,31 +211,131 @@
     if (mapReady) return true;
     var el = document.getElementById('compareMap');
     if (!el) return false;
-    if (!window.L) {
-      el.innerHTML = '<p class="muted" style="padding:30px;text-align:center">The map needs Leaflet from the internet.</p>';
+    if (!R || !window.L) {
+      el.innerHTML = '<div class="map-fallback">The map needs Leaflet from the internet.<br>The tables still work.</div>';
       return false;
     }
-    map = L.map(el, { preferCanvas: true, scrollWheelZoom: true }).setView([23.4, 90.9], 8);
-    var sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19, attribution: 'Imagery &copy; Esri'
-    }).addTo(map);
-    var streets = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19, attribution: 'Tiles &copy; Esri'
-    });
-    var labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
-      maxNativeZoom: 17, maxZoom: 19
-    }).addTo(map);
-    L.control.layers({ 'Satellite': sat, 'Streets': streets }, { 'Place names': labels }, { collapsed: true }).addTo(map);
+    mapReg = R.getMap('compareMap');
+    if (!mapReg) return false;
+    map = mapReg.map;
     L.control.scale({ imperial: false }).addTo(map);
+    R.setMapLayers(mapReg, {}, []);
     mapReady = true;
     setTimeout(function () { map.invalidateSize(); }, 150);
     return true;
   }
 
+  function datasetById(id) {
+    if (!state.data || !state.data.datasets) return null;
+    for (var i = 0; i < state.data.datasets.length; i += 1) {
+      if (state.data.datasets[i].id === id) return state.data.datasets[i];
+    }
+    return null;
+  }
+
+  function latestDatasetId(datasets) {
+    if (!datasets || !datasets.length) return null;
+    var best = datasets[0];
+    datasets.forEach(function (ds) {
+      var ye = (ds.year_end === null || ds.year_end === undefined) ? -Infinity : Number(ds.year_end);
+      var be = (best.year_end === null || best.year_end === undefined) ? -Infinity : Number(best.year_end);
+      if (ye > be) best = ds;
+    });
+    return best.id;
+  }
+
+  /* Base imagery chips: one per selected dataset, driven by the dated Esri
+     Wayback release recorded in that dataset's build.json. Switching only
+     swaps the base tile layer — hotspot overlays and the user's view stay. */
+  function renderImageryBar(datasets) {
+    var bar = document.getElementById('compareImageryBar');
+    if (!bar) return;
+    bar.innerHTML = datasets.map(function (ds) {
+      var im = R.normalizeImagery(ds.imagery);
+      var label = im.year !== null ? String(im.year) : ds.label;
+      var on = ds.id === state.imageryDatasetId;
+      var title = im.label + (im.release ? ' · release ' + im.release : '') +
+        (im.date ? ' (' + im.date + ')' : '') +
+        ' — switch the base map; hotspots, overlays and zoom stay fixed';
+      return '<button type="button" class="map-year-chip compare-imagery-chip ' +
+        (im.kind === 'historical' ? 'is-built' : 'is-missing') + (on ? ' is-active' : '') +
+        '" data-dataset-id="' + N.escapeHtml(ds.id) +
+        '" data-imagery-year="' + N.escapeHtml(im.year === null ? '' : String(im.year)) +
+        '" data-imagery-release="' + N.escapeHtml(im.release || '') +
+        '" aria-pressed="' + (on ? 'true' : 'false') +
+        '" title="' + N.escapeHtml(title) + '">' + N.escapeHtml(label) + '</button>';
+    }).join('');
+    bar.onclick = function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('[data-dataset-id]') : null;
+      if (!btn || !bar.contains(btn)) return;
+      selectImagery(btn.getAttribute('data-dataset-id'));
+    };
+  }
+
+  function updateImageryChips() {
+    var bar = document.getElementById('compareImageryBar');
+    if (!bar) return;
+    bar.querySelectorAll('[data-dataset-id]').forEach(function (btn) {
+      var on = btn.getAttribute('data-dataset-id') === state.imageryDatasetId;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function selectImagery(datasetId) {
+    var ds = datasetById(datasetId);
+    if (!ds || !mapReg) return;
+    state.imageryDatasetId = ds.id;
+    var im = R.applyMapImagery(mapReg, ds.imagery);
+    updateImageryChips();
+    renderImageryNote(ds, im);
+    renderLegendImagery(ds, im);
+  }
+
+  function renderImageryNote(ds, im) {
+    var note = document.getElementById('compareImageryNote');
+    if (!note || !ds) return;
+    var n = R.normalizeImagery(im || ds.imagery);
+    var text = 'Base map now showing: ' + n.label;
+    if (n.kind === 'historical') {
+      text += ' — dated Esri Wayback release ' + (n.release || '—') +
+        (n.date ? ' (' + n.date + ')' : '') + ' recorded for ' + ds.label +
+        '. Hotspot circles, numbers and year overlays stay fixed. ';
+    } else {
+      text += ' — this build recorded no dated historical release, so current Esri imagery is shown. ' +
+        'Hotspot circles, numbers and year overlays stay fixed. ';
+    }
+    note.textContent = text + R.ZOOM_VIEW_HINT;
+  }
+
+  function renderLegendImagery(ds, im) {
+    var foot = document.getElementById('compareLegendImagery');
+    if (!foot || !ds) return;
+    var n = R.normalizeImagery(im || ds.imagery);
+    var text = 'Base imagery: ' + n.label;
+    if (n.kind === 'historical') {
+      text += ' · dated Esri Wayback release ' + (n.release || '—') + (n.date ? ' (' + n.date + ')' : '');
+    } else {
+      text += ' · current Esri imagery';
+    }
+    foot.textContent = text;
+  }
+
+  function fitView() {
+    if (!map) return;
+    if (state.lastBounds && state.lastBounds.length) {
+      map.fitBounds(state.lastBounds, { padding: [36, 36], maxZoom: 13 });
+    } else {
+      map.setView([23.4, 90.9], 8);
+    }
+    state.viewInitialized = true;
+    setTimeout(function () { map.invalidateSize(); }, 80);
+  }
+
   function renderMap(data) {
     if (!initMap()) return;
     Object.keys(mapLayers).forEach(function (id) {
-      if (mapLayers[id]) map.removeLayer(mapLayers[id]);
+      if (mapLayers[id] && map && map.hasLayer(mapLayers[id])) map.removeLayer(mapLayers[id]);
     });
     mapLayers = {};
     var bounds = [];
@@ -244,12 +358,23 @@
       group.addTo(map);
       mapLayers[ds.id] = group;
     });
+    state.lastBounds = bounds;
 
+    // Default base imagery is the latest selected dataset's dated release.
+    // Keep an explicit chip choice only while that dataset is still selected.
+    if (!datasetById(state.imageryDatasetId)) {
+      state.imageryDatasetId = latestDatasetId(data.datasets);
+    }
     renderMapLegend(data);
-    if (bounds.length) {
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
-    } else {
-      map.setView([23.4, 90.9], 8);
+    renderImageryBar(data.datasets);
+    var activeDs = datasetById(state.imageryDatasetId) || data.datasets[data.datasets.length - 1];
+    if (activeDs) selectImagery(activeDs.id);
+
+    // Fit once on first render; later fetches (match radius, extra years) keep
+    // the user's current centre and zoom. "Fit view" refits on demand.
+    if (!state.viewInitialized) {
+      R.fitBounds(mapReg, bounds, { padding: [36, 36], maxZoom: 13 });
+      state.viewInitialized = true;
     }
     setTimeout(function () { map.invalidateSize(); }, 100);
   }
@@ -270,7 +395,7 @@
     if (!legend) return;
     legend.innerHTML = '<div class="map-legend-title">Years on this map</div>' + data.datasets.map(function (ds) {
       return '<label><input type="checkbox" checked value="' + N.escapeHtml(ds.id) + '"><span class="swatch" style="background:' + ds.color + '"></span>' + N.escapeHtml(ds.label) + '</label>';
-    }).join('');
+    }).join('') + '<div class="map-legend-foot" id="compareLegendImagery"></div>';
     legend.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
       cb.addEventListener('change', function () {
         var layer = mapLayers[cb.value];

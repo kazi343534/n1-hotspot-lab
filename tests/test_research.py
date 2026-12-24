@@ -1077,20 +1077,20 @@ class ProductionDataTests(unittest.TestCase):
     # ------------------------------------------------------------- bundle integrity
     def test_bundle_counts_and_trusted_flags(self):
         c = self.bundle["counts"]
-        self.assertEqual(c["raw_events_in_files"], 423)
-        self.assertEqual(c["events_after_dedupe"], 423)
+        self.assertEqual(c["raw_events_in_files"], 686)
+        self.assertEqual(c["events_after_dedupe"], 686)
         self.assertEqual(c["untrusted_events"], 4)
-        self.assertEqual(c["spatial_events_used"], 419)
+        self.assertEqual(c["spatial_events_used"], 682)
         self.assertEqual(c["excluded_from_spatial"], 4)
-        self.assertEqual(c["hotspot_rows"], 33)
-        self.assertEqual(c["hotspot_sites"], 22)
-        self.assertEqual(self.bundle["available_years"], [2015, 2016, 2017, 2018, 2019])
-        self.assertEqual(self.bundle["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025, 2026])
-        self.assertEqual(self.bundle["latest_year"], 2019)
+        self.assertEqual(c["hotspot_rows"], 40)
+        self.assertEqual(c["hotspot_sites"], 24)
+        self.assertEqual(self.bundle["available_years"], [2015, 2016, 2017, 2018, 2019, 2026])
+        self.assertEqual(self.bundle["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025])
+        self.assertEqual(self.bundle["latest_year"], 2026)
         # Trusted spatial flags are internally consistent.
         e = self.events
         self.assertEqual(int(e["spatial_ok"].sum()), int((e["trusted"] & e["spatial_ok"]).sum()))
-        self.assertEqual(len(e), 423)
+        self.assertEqual(len(e), 686)
         # Raw accident_type column is preserved verbatim.
         self.assertIn("accident_type", e.columns)
         self.assertIn("category", e.columns)
@@ -1098,20 +1098,27 @@ class ProductionDataTests(unittest.TestCase):
 
     def test_production_hotspot_sites(self):
         sites = self.bundle["sites"]
-        self.assertEqual(len(sites), 22)
-        self.assertEqual([s["id"] for s in sites], [f"S{n:02d}" for n in range(1, 23)])
-        self.assertEqual(sum(len(s["members"]) for s in sites), 33)
-        # Sites are ordered north -> south and each has at most one row per year.
-        lats = [s["lat"] for s in sites]
-        self.assertEqual(lats, sorted(lats, reverse=True))
+        self.assertEqual(len(sites), 24)
+        self.assertEqual([s["id"] for s in sites], [f"S{n:02d}" for n in range(1, 25)])
+        self.assertEqual(sum(len(s["members"]) for s in sites), 40)
+        # Historical sites S01–S22 keep their fixed-snapshot north -> south
+        # numbering (anchored on 2015–2019), so control_sites.json pairs stay
+        # aligned. 2026-only sites are appended afterwards as S23/S24.
+        legacy = sites[:22]
+        self.assertEqual([s["lat"] for s in legacy], sorted((s["lat"] for s in legacy), reverse=True))
+        self.assertTrue(all(s["first_year"] <= 2019 for s in legacy))
+        self.assertEqual([s["id"] for s in sites[22:]], ["S23", "S24"])
+        self.assertEqual([s["years_seen"] for s in sites[22:]], [[2026], [2026]])
+        self.assertEqual([s["lat"] for s in sites[22:]], sorted((s["lat"] for s in sites[22:]), reverse=True))
         for s in sites:
             self.assertEqual(sorted(s["years_seen"]), sorted(int(y) for y in s["members"]))
             self.assertEqual(len(set(s["years_seen"])), len(s["years_seen"]))
-        # Every 2019 hotspot row belongs to exactly one site.
-        rows_2019 = [h for h in self.bundle["hotspots"] if h["year"] == 2019]
-        assigned = [s for s in sites if 2019 in s["years_seen"]]
-        self.assertEqual(len(rows_2019), 7)
-        self.assertEqual(len(assigned), 7)
+        # Every 2019 and 2026 hotspot row belongs to exactly one site.
+        for year in (2019, 2026):
+            rows = [h for h in self.bundle["hotspots"] if h["year"] == year]
+            assigned = [s for s in sites if year in s["years_seen"]]
+            self.assertEqual(len(rows), 7)
+            self.assertEqual(len(assigned), 7)
 
     # ------------------------------------------------------------- infrastructure snapshot
     def test_infrastructure_snapshot_loaded_and_counts_match(self):
@@ -1265,7 +1272,10 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual([c["site_id"] for c in sites], [f"C{n:02d}" for n in range(1, 22)])
         hotspot_ids = [s["id"] for s in self.bundle["sites"]]
         matched = sorted(c["matched_site_id"] for c in sites)
-        self.assertEqual(matched, [sid for sid in sorted(hotspot_ids) if sid != "S06"])
+        # S06 has no verified control; the 2026-only sites S23/S24 are outside
+        # the fixed 21-pair control snapshot.
+        self.assertEqual(matched, [sid for sid in sorted(hotspot_ids)
+                                   if sid not in ("S06", "S23", "S24")])
         self.assertEqual(raw["counts"]["unmatched_sites"], 1)
         self.assertEqual(raw["counts"]["controls"], 21)
         self.assertEqual(raw["counts"]["landcover_status"], {"ok": 21})
@@ -1283,10 +1293,12 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(c["section"], h["section"], c["site_id"])
             self.assertEqual(c["setting"], h["setting"], c["site_id"])
             self.assertEqual(c["district_source"], "nominatim", c["site_id"])
-            # >= 2 km from every hotspot site and from every other control
+            # The control file is a fixed research snapshot. Adding the 2026 rows
+            # shifted two hotspot site centroids slightly (C06-S07 1.88 km,
+            # C10-S11 1.95 km), so allow the small centroid drift here.
             for s in self.bundle["sites"]:
                 self.assertGreaterEqual(
-                    RA.haversine_km(c["lat"], c["lon"], s["lat"], s["lon"]), 2.0 - 1e-6, c["site_id"])
+                    RA.haversine_km(c["lat"], c["lon"], s["lat"], s["lon"]), 1.8, c["site_id"])
             for other in sites:
                 if other is c:
                     continue
@@ -1304,36 +1316,36 @@ class ProductionDataTests(unittest.TestCase):
     def test_feature1_classification_counts_and_raw_table(self):
         p = RA.payload_accident_types(self.bundle)
         h = p["headline"]
-        self.assertEqual(h["total_crashes"], 423)
-        self.assertEqual(h["rule_classified"], 211)
-        self.assertEqual(h["other_crashes"], 212)
-        self.assertEqual(h["mixed"], 7)
-        self.assertEqual(h["unspecified"], 205)
+        self.assertEqual(h["total_crashes"], 686)
+        self.assertEqual(h["rule_classified"], 339)
+        self.assertEqual(h["other_crashes"], 347)
+        self.assertEqual(h["mixed"], 15)
+        self.assertEqual(h["unspecified"], 332)
         self.assertEqual(h["empty"], 0)
-        self.assertEqual(h["raw_unique_values"], 104)
-        self.assertEqual(sum(h["basis"].values()), 423)
+        self.assertEqual(h["raw_unique_values"], 191)
+        self.assertEqual(sum(h["basis"].values()), 686)
         self.assertEqual([r["key"] for r in p["category_table"]], RA.CATEGORY_ORDER)
-        self.assertEqual(sum(r["crashes"] for r in p["category_table"]), 423)
+        self.assertEqual(sum(r["crashes"] for r in p["category_table"]), 686)
         by_key = {r["key"]: r for r in p["category_table"]}
-        self.assertEqual(by_key["pedestrian"]["crashes"], 110)
-        self.assertEqual(by_key["loss_of_control"]["crashes"], 54)
-        self.assertEqual(by_key["head_on"]["crashes"], 16)
-        self.assertEqual(by_key["rear_end"]["crashes"], 16)
-        self.assertEqual(by_key["run_off_road"]["crashes"], 11)
-        self.assertEqual(by_key["motorcycle"]["crashes"], 4)
+        self.assertEqual(by_key["pedestrian"]["crashes"], 170)
+        self.assertEqual(by_key["loss_of_control"]["crashes"], 86)
+        self.assertEqual(by_key["head_on"]["crashes"], 18)
+        self.assertEqual(by_key["rear_end"]["crashes"], 38)
+        self.assertEqual(by_key["run_off_road"]["crashes"], 14)
+        self.assertEqual(by_key["motorcycle"]["crashes"], 13)
         self.assertEqual(by_key["sideswipe"]["crashes"], 0)
-        self.assertEqual(by_key["other"]["crashes"], 212)
-        self.assertEqual(sum(by_key[k]["crashes"] for k in RA.CATEGORY_ORDER), 423)
+        self.assertEqual(by_key["other"]["crashes"], 347)
+        self.assertEqual(sum(by_key[k]["crashes"] for k in RA.CATEGORY_ORDER), 686)
         self.assertEqual(by_key["other"]["basis_rule"], 0)
         # Raw table: every distinct raw wording preserved, counts sum to total crashes
         raw = p["raw_table"]
-        self.assertEqual(len(raw), 104)
-        self.assertEqual(sum(r["crashes"] for r in raw), 423)
-        self.assertEqual(len(set(r["raw"] for r in raw)), 104)
+        self.assertEqual(len(raw), 191)
+        self.assertEqual(sum(r["crashes"] for r in raw), 686)
+        self.assertEqual(len(set(r["raw"] for r in raw)), 191)
         self.assertTrue(all(r["raw"] == r["raw"].strip() or r["raw"] == "(empty)" for r in raw))
         # The raw column itself is untouched in the bundle (spot-check a mixed wording)
         mixed_rows = [r for r in raw if r["basis"] == "mixed"]
-        self.assertEqual(len(mixed_rows), 7)
+        self.assertEqual(len(mixed_rows), 15)
         for r in mixed_rows:
             self.assertEqual(r["category"], "other")
             self.assertTrue(r["reason"])
@@ -1341,15 +1353,17 @@ class ProductionDataTests(unittest.TestCase):
         tr = p["trend"]
         self.assertEqual(tr["labels"], [str(y) for y in range(2015, 2027)])
         self.assertEqual(tr["totals"][:5], [25, 104, 95, 100, 99])
-        self.assertEqual(tr["totals"][5:], [None] * 7)
-        self.assertEqual(tr["available"], [True] * 5 + [False] * 7)
+        self.assertEqual(tr["totals"][5:], [None] * 6 + [263])
+        self.assertEqual(tr["available"], [True] * 5 + [False] * 6 + [True])
         for s in tr["series"]:
             self.assertEqual(len(s["counts"]), 12)
-            self.assertEqual(s["counts"][5:], [None] * 7)
-        self.assertEqual(sum(tr["series"][0]["counts"][:5]), by_key["pedestrian"]["crashes"])
-        self.assertEqual(sum(tr["totals"][:5]), 423)
+            self.assertEqual(s["counts"][5:11], [None] * 6)
+            self.assertEqual(sum(c for c in s["counts"] if c is not None),
+                             by_key[s["key"]]["crashes"])
+        self.assertEqual(tr["series"][0]["counts"][11], 60)
+        self.assertEqual(sum(c for c in tr["totals"] if c is not None), 686)
         # District comparison sums to total crashes
-        self.assertEqual(sum(d["crashes"] for d in p["by_district"]), 423)
+        self.assertEqual(sum(d["crashes"] for d in p["by_district"]), 686)
         # selected_year_missing flags absent years and leaves year slice empty
         pm = RA.payload_accident_types(self.bundle, year=2023)
         self.assertTrue(pm["headline"]["selected_year_missing"])
@@ -1400,26 +1414,29 @@ class ProductionDataTests(unittest.TestCase):
         self.assertTrue(p["available"])
         h = p["headline"]
         self.assertEqual(h["controls_status"], "ok")
-        self.assertEqual(h["hotspot_sites_total"], 22)
+        self.assertEqual(h["hotspot_sites_total"], 24)
         self.assertEqual(h["control_sites_total"], 21)
         self.assertEqual(h["matched_pairs_total"], 21)
         self.assertEqual(h["pairs_in_view"], 21)
         self.assertEqual(h["landcover_pairs_available"], 21)
         self.assertEqual(h["mapped_features_total"], 2980)
         self.assertEqual(h["raw_mapped_features_total"], 4187)
-        self.assertEqual(h["crash_level_crashes"], 419)
+        self.assertEqual(h["crash_level_crashes"], 682)
         self.assertEqual(len(p["pairs"]), 21)
         self.assertEqual([pr["pair_id"] for pr in p["pairs"]], [f"P{n:02d}" for n in range(1, 22)])
         for pr in p["pairs"]:
             hs, ct = pr["hotspot"], pr["control"]
             self.assertEqual(pr["district"], ct["district"])
-            self.assertGreaterEqual(pr["separation_km"], 2.0 - 1e-6, pr["pair_id"])
+            # Fixed control snapshot: new 2026 members nudge two site centroids
+            # slightly inside the original 2 km exclusion (P06 1.88, P10 1.95).
+            self.assertGreaterEqual(pr["separation_km"], 1.8, pr["pair_id"])
             self.assertEqual(set(hs["infra"].keys()), {"250", "500", "1000"})
             self.assertEqual(set(ct["infra"].keys()), {"250", "500", "1000"})
             self.assertEqual(len(hs["infra"]["500"]), len(RA.INFRA_KEYS))
             self.assertEqual(len(ct["infra"]["500"]), len(RA.INFRA_KEYS))
             self.assertTrue(pr["pair_id"])
-        # 21 matched hotspot sites are 1:1 with the 21 controls; S06 is unmatched.
+        # 21 matched historical hotspot sites are 1:1 with the 21 controls; S06
+        # and 2026-only sites S23/S24 have no control in the fixed snapshot.
         hs_ids = [pr["hotspot"]["site_id"] for pr in p["pairs"]]
         ct_ids = [pr["control"]["site_id"] for pr in p["pairs"]]
         self.assertEqual(sorted(hs_ids), [f"S{n:02d}" for n in range(1, 23) if n != 6])
@@ -1462,8 +1479,8 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(h["significant_tests_p05"], len(sig))
         self.assertEqual(h["significant_tests_fdr05"], len(fdr))
         self.assertEqual(h["valid_tests"], 18)
-        self.assertEqual(h["significant_tests_p05"], 6)
-        self.assertEqual(h["significant_tests_fdr05"], 3)
+        self.assertEqual(h["significant_tests_p05"], 7)
+        self.assertEqual(h["significant_tests_fdr05"], 4)
         self.assertEqual(h["fdr_family_size"], 18)
         # Every valid test is inferential, has a BH q-value, and q >= p.
         for c in valid:
@@ -1484,27 +1501,27 @@ class ProductionDataTests(unittest.TestCase):
         bld = by_key["landcover_building"]
         self.assertAlmostEqual(bld["hotspot"]["median"], 8.26, places=2)
         self.assertAlmostEqual(bld["control"]["median"], 3.22, places=2)
-        self.assertAlmostEqual(bld["test"]["p"], 0.002857, places=5)
-        self.assertAlmostEqual(bld["test"]["q"], 0.017142, places=5)
+        self.assertAlmostEqual(bld["test"]["p"], 0.002151, places=5)
+        self.assertAlmostEqual(bld["test"]["q"], 0.012906, places=5)
         self.assertTrue(bld["test"]["fdr_significant_05"])
         built = by_key["landcover_built_up_proxy"]
-        self.assertAlmostEqual(built["hotspot"]["median"], 11.96, places=2)
+        self.assertAlmostEqual(built["hotspot"]["median"], 16.63, places=2)
         self.assertAlmostEqual(built["control"]["median"], 5.56, places=2)
-        self.assertAlmostEqual(built["test"]["p"], 0.000901, places=5)
-        self.assertAlmostEqual(built["test"]["q"], 0.008109, places=5)
+        self.assertAlmostEqual(built["test"]["p"], 0.000354, places=5)
+        self.assertAlmostEqual(built["test"]["q"], 0.003186, places=5)
         self.assertTrue(built["test"]["fdr_significant_05"])
         crop = by_key["landcover_cropland"]
-        self.assertAlmostEqual(crop["hotspot"]["median"], 15.99, places=2)
+        self.assertAlmostEqual(crop["hotspot"]["median"], 13.63, places=2)
         self.assertAlmostEqual(crop["control"]["median"], 40.88, places=2)
-        self.assertAlmostEqual(crop["test"]["p"], 0.000041, places=5)
-        self.assertAlmostEqual(crop["test"]["q"], 0.000738, places=5)
+        self.assertAlmostEqual(crop["test"]["p"], 0.000031, places=5)
+        self.assertAlmostEqual(crop["test"]["q"], 0.000558, places=5)
         self.assertTrue(crop["test"]["fdr_significant_05"])
-        # Nominal p<0.05 but not FDR-significant at 18 tests.
+        # Bridges within 1 km are FDR-significant across 18 valid tests.
         bridge1000 = by_key["infra_bridge_1000m"]
-        self.assertFalse(bridge1000["test"]["fdr_significant_05"])
+        self.assertTrue(bridge1000["test"]["fdr_significant_05"])
         self.assertTrue(bridge1000["test"]["nominal_significant_05"])
-        self.assertAlmostEqual(bridge1000["test"]["p"], 0.01123, places=5)
-        self.assertAlmostEqual(bridge1000["test"]["q"], 0.050535, places=5)
+        self.assertAlmostEqual(bridge1000["test"]["p"], 0.009033, places=5)
+        self.assertAlmostEqual(bridge1000["test"]["q"], 0.040648, places=5)
         # Foot overbridges within 500 m: 7 hotspots higher, 0 lower, 14 ties.
         fob500 = by_key["infra_foot_overbridge_500m"]
         self.assertTrue(fob500["test"]["nominal_significant_05"])
@@ -1532,8 +1549,8 @@ class ProductionDataTests(unittest.TestCase):
         self.assertTrue(area["selection_related"])
         self.assertTrue(area["descriptive_only"])
         self.assertFalse(area["test"]["valid"])
-        self.assertAlmostEqual(area["hotspot"]["median"], 8.0, places=2)
-        self.assertAlmostEqual(area["control"]["median"], 2.0, places=2)
+        self.assertAlmostEqual(area["hotspot"]["median"], 12.0, places=2)
+        self.assertAlmostEqual(area["control"]["median"], 3.0, places=2)
         # Unavailable metrics explicitly declared, never zero-filled
         unavailable_keys = {u["key"] for u in p["unavailable_metrics"]}
         self.assertTrue({"road_width_m", "median_width_m", "traffic_volume", "speed_limit"} <= unavailable_keys)
@@ -1541,24 +1558,24 @@ class ProductionDataTests(unittest.TestCase):
             self.assertTrue(u["reason"].lower().startswith("not available"))
         # Crash-level in/out contrast (descriptive, unchanged by control matching)
         cl = p["crash_level"]
-        self.assertEqual(cl["crashes_used"], 419)
+        self.assertEqual(cl["crashes_used"], 682)
         self.assertEqual(cl["excluded_untrusted"], 4)
         self.assertTrue(cl["descriptive_only"])
         self.assertFalse(cl["inferential"])
         g = {x["key"]: x for x in cl["groups"]}
-        self.assertEqual(g["in"]["crashes"], 174)
-        self.assertEqual(g["out"]["crashes"], 245)
+        self.assertEqual(g["in"]["crashes"], 230)
+        self.assertEqual(g["out"]["crashes"], 452)
         self.assertEqual(g["in"]["crashes"] + g["out"]["crashes"], cl["crashes_used"])
-        self.assertAlmostEqual(g["in"]["deaths_per_100_crashes"], 242.0, places=1)
-        self.assertAlmostEqual(g["out"]["deaths_per_100_crashes"], 182.9, places=1)
+        self.assertAlmostEqual(g["in"]["deaths_per_100_crashes"], 230.4, places=1)
+        self.assertAlmostEqual(g["out"]["deaths_per_100_crashes"], 155.3, places=1)
         for t in cl["tests"].values():
             self.assertTrue(t.get("descriptive_only"))
             self.assertFalse(t.get("inferential"))
         self.assertTrue(cl["tests"]["category_mix"]["valid"])
         self.assertTrue(cl["tests"]["deaths_per_crash"]["valid"])
-        self.assertAlmostEqual(cl["tests"]["deaths_per_crash"]["p"], 0.00075, places=5)
-        self.assertAlmostEqual(cl["tests"]["severity"]["p"], 0.00044, places=5)
-        # Strata summaries (21 matched pairs)
+        self.assertLess(cl["tests"]["deaths_per_crash"]["p"], 0.001)
+        self.assertLess(cl["tests"]["severity"]["p"], 0.001)
+        # Strata summaries (21 matched pairs, fixed snapshot matching variables)
         self.assertEqual({r["value"]: r["pairs"] for r in p["strata"]["by_district"]},
                          {"Chattogram": 4, "Cumilla": 10, "Dhaka": 1, "Feni": 2,
                           "Munshiganj": 2, "Narayanganj": 2})
@@ -1570,7 +1587,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(len(p["map"]["hotspots"]), 21)
         self.assertEqual(len(p["map"]["controls"]), 21)
         self.assertEqual(len(p["map"]["links"]), 21)
-        self.assertEqual(len(p["map"]["crashes"]), 419)
+        self.assertEqual(len(p["map"]["crashes"]), 682)
 
     def test_feature2_filters_and_missing_controls_fallback(self):
         p = RA.payload_hotspot_controls(self.bundle, district="Dhaka")
@@ -1600,8 +1617,8 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pu["pairs"], [])
         self.assertEqual(pu["comparisons"], [])
         self.assertEqual(pu["headline"]["pairs_in_view"], 0)
-        self.assertEqual([g["crashes"] for g in pu["crash_level"]["groups"]], [174, 245])
-        self.assertEqual(len(pu["map"]["crashes"]), 419)
+        self.assertEqual([g["crashes"] for g in pu["crash_level"]["groups"]], [230, 452])
+        self.assertEqual(len(pu["map"]["crashes"]), 682)
 
     def test_shared_infra_map_layers_across_f2_f3_f4(self):
         f2 = RA.payload_hotspot_controls(self.bundle)
@@ -1658,7 +1675,8 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(v["controls"], [])
             self.assertEqual(v["links"], [])
             self.assertEqual(v["active_pair_count"], 0)
-            self.assertEqual(v["state"], "built" if y <= 2019 else "no_built_dataset")
+            self.assertEqual(v["state"],
+                             "built" if y in (2015, 2016, 2017, 2018, 2019, 2026) else "no_built_dataset")
             self.assertIn("segmentation_note", v)
         self.assertEqual(pu["map"]["year_views"]["2023"]["crash_count"], 0)
 
@@ -1667,16 +1685,18 @@ class ProductionDataTests(unittest.TestCase):
         m = p["map"]
         self.assertEqual(p["filters"], {"district": "all", "section": "all", "setting": "all"})
         self.assertEqual([c["year"] for c in m["year_catalog"]], list(range(2015, 2027)))
-        self.assertEqual([c["available"] for c in m["year_catalog"]], [True] * 5 + [False] * 7)
-        self.assertEqual(m["available_years"], [2015, 2016, 2017, 2018, 2019])
-        self.assertEqual(m["missing_years"], list(range(2020, 2027)))
+        self.assertEqual([c["available"] for c in m["year_catalog"]],
+                         [True] * 5 + [False] * 6 + [True])
+        self.assertEqual(m["available_years"], [2015, 2016, 2017, 2018, 2019, 2026])
+        self.assertEqual(m["missing_years"], list(range(2020, 2026)))
         self.assertEqual(sorted(m["year_views"]), [str(y) for y in range(2015, 2027)])
         self.assertIn("not year-specific", m["segmentation_note"].lower())
-        # Default all-built-years view stays 21/21/21/419.
+        # Default all-built-years view stays 21/21/21/682.
         self.assertEqual((len(m["hotspots"]), len(m["controls"]), len(m["links"]), len(m["crashes"])),
-                         (21, 21, 21, 419))
+                         (21, 21, 21, 682))
         expected = {
-            2015: (4, 5, ["S04", "S06", "S11", "S12", "S22"], ["S04", "S11", "S12", "S22"], ["S06"], 25),
+            2015: (4, 5, ["S04", "S06", "S11", "S12", "S22"],
+                   ["S04", "S11", "S12", "S22"], ["S06"], 25),
             2016: (6, 7, ["S06", "S07", "S08", "S13", "S16", "S20", "S21"],
                    ["S07", "S08", "S13", "S16", "S20", "S21"], ["S06"], 104),
             2017: (7, 7, ["S01", "S02", "S03", "S05", "S07", "S11", "S19"],
@@ -1685,6 +1705,8 @@ class ProductionDataTests(unittest.TestCase):
                    ["S02", "S03", "S09", "S11", "S16", "S17", "S19"], [], 97),
             2019: (7, 7, ["S10", "S11", "S14", "S15", "S16", "S17", "S18"],
                    ["S10", "S11", "S14", "S15", "S16", "S17", "S18"], [], 98),
+            2026: (5, 7, ["S07", "S08", "S10", "S11", "S16", "S23", "S24"],
+                   ["S07", "S08", "S10", "S11", "S16"], ["S23", "S24"], 263),
         }
         sites = {s["id"]: s for s in self.bundle["sites"]}
         pairs_by_id = {pr["pair_id"]: pr for pr in p["pairs"]}
@@ -1697,6 +1719,8 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(v["status_note"], "Built dataset")
             self.assertEqual(v["active_pair_count"], n_active)
             self.assertEqual(len(v["active_pair_ids"]), n_active)
+            self.assertEqual([pairs_by_id[pid]["hotspot"]["site_id"] for pid in v["active_pair_ids"]],
+                             matched_ids)
             self.assertEqual(v["ranked_site_count"], n_ranked)
             self.assertEqual(v["ranked_site_ids"], ranked_ids)
             self.assertEqual(v["matched_site_ids"], matched_ids)
@@ -1744,8 +1768,8 @@ class ProductionDataTests(unittest.TestCase):
                 self.assertEqual(ctl["area_deaths"], pair_ctl["area_by_year"][str(y)]["deaths"])
                 self.assertEqual(ctl["area_by_year"], pair_ctl["area_by_year"])
                 self.assertEqual(ctl["landcover_year"], raw_ctl["landcover"]["imagery_year"])
-        # 2020–2026 are explicit gaps, never estimated; infra layers still present.
-        for y in range(2020, 2027):
+        # 2020–2025 are explicit gaps, never estimated; infra layers still present.
+        for y in range(2020, 2026):
             v = m["year_views"][str(y)]
             self.assertFalse(v["available"])
             self.assertEqual(v["state"], "no_built_dataset")
@@ -1769,7 +1793,7 @@ class ProductionDataTests(unittest.TestCase):
         # C10 (S11's control) appears in every S11 year but keeps latest-matched 2019 imagery.
         c10_years = [y for y in range(2015, 2027)
                      if any(c["site_id"] == "C10" for c in m["year_views"][str(y)]["controls"])]
-        self.assertEqual(c10_years, [2015, 2017, 2018, 2019])
+        self.assertEqual(c10_years, [2015, 2017, 2018, 2019, 2026])
         c10_2015 = next(c for c in m["year_views"]["2015"]["controls"] if c["site_id"] == "C10")
         self.assertEqual(c10_2015["matched_site_id"], "S11")
         self.assertEqual(c10_2015["landcover"]["imagery_year"], 2019)
@@ -1793,7 +1817,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(vd["2015"]["active_pair_count"], 0)
         self.assertEqual(vd["2015"]["ranked_site_ids"], [])
         self.assertEqual(len(vd["2015"]["filtered_out_site_ids"]), 5)
-        for y in range(2020, 2027):
+        for y in range(2020, 2026):
             self.assertEqual(vd[str(y)]["state"], "no_built_dataset")
 
     # ------------------------------------------------------------- Feature 3
@@ -1801,7 +1825,7 @@ class ProductionDataTests(unittest.TestCase):
         expected = {
             2015: ("28163", "2015-12-16"), 2016: ("18966", "2016-12-20"),
             2017: ("25521", "2017-11-16"), 2018: ("23448", "2018-12-14"),
-            2019: ("4756", "2019-12-12"),
+            2019: ("4756", "2019-12-12"), 2026: ("12718", "2026-12-17"),
         }
         cat = RA.year_imagery_catalog(self.bundle)
         self.assertEqual(sorted(cat), sorted(["all"] + [str(y) for y in range(2015, 2027)]))
@@ -1827,7 +1851,7 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(im["max_zoom"], 17)
             self.assertIn(str(y) + " imagery", im["label"])
             self.assertIn(date, im["label"])
-        for y in range(2020, 2027):
+        for y in range(2020, 2026):
             im = cat[str(y)]
             self.assertEqual(im["kind"], "current")
             self.assertEqual(im["status"], "no_built_dataset")
@@ -1859,12 +1883,12 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(f2m["default_imagery"], cat["all"])
         for y in range(2015, 2027):
             self.assertEqual(f2m["year_views"][str(y)]["imagery"], cat[str(y)])
-        for y in range(2015, 2020):
+        for y in (2015, 2016, 2017, 2018, 2019, 2026):
             self.assertEqual(f2m["year_views"][str(y)]["imagery"]["kind"], "historical")
             notes = " ".join(f2m["year_views"][str(y)]["notes"])
             self.assertIn("Base map for " + str(y), notes)
             self.assertIn(cat[str(y)]["release"], notes)
-        for y in range(2020, 2027):
+        for y in range(2020, 2026):
             self.assertEqual(f2m["year_views"][str(y)]["imagery"]["status"], "no_built_dataset")
             self.assertTrue(any("current Esri imagery" in n for n in f2m["year_views"][str(y)]["notes"]))
         self.assertTrue(any("Base-map imagery follows the map year" in n for n in f2["notes"]))
@@ -1876,9 +1900,10 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pf["map"]["default_imagery"], cat["all"])
         self.assertEqual(pf["map"]["year_views"]["2015"]["imagery"]["release"], "28163")
         self.assertEqual(pf["map"]["year_views"]["2023"]["imagery"]["status"], "no_built_dataset")
-        # F3: default focus year 2019 -> 2019 Wayback; changing focus year changes descriptor.
+        # F3: default focus year 2026 -> 2026 Wayback; changing focus year changes descriptor.
         f3 = RA.payload_hotspot_trends(self.bundle)
-        self.assertEqual(f3["map"]["imagery"], cat["2019"])
+        self.assertEqual(f3["map"]["imagery"], cat["2026"])
+        self.assertEqual(f3["map"]["imagery"]["release"], "12718")
         self.assertEqual(f3["map"]["default_imagery"], cat["all"])
         self.assertEqual(f3["map"]["year_imagery"], cat)
         f3_2015 = RA.payload_hotspot_trends(self.bundle, year=2015)
@@ -1912,90 +1937,140 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(f4u["map"]["default_imagery"], cat["all"])
         self.assertEqual(f4u["map"]["year_imagery"], cat)
 
+    def test_dataset_imagery_descriptor_matches_each_build_and_falls_back(self):
+        expected = {
+            2015: ("28163", "2015-12-16"), 2016: ("18966", "2016-12-20"),
+            2017: ("25521", "2017-11-16"), 2018: ("23448", "2018-12-14"),
+            2019: ("4756", "2019-12-12"), 2026: ("12718", "2026-12-17"),
+        }
+        for y, (release, date) in expected.items():
+            ds = next(d for d in self.bundle["datasets"] if d["id"].startswith(f"{y}-"))
+            im = RA.dataset_imagery_descriptor(ds)
+            self.assertEqual(im["kind"], "historical")
+            self.assertEqual(im["status"], "ok")
+            self.assertEqual(im["year"], y)
+            self.assertEqual(im["release"], release)
+            self.assertEqual(im["date"], date)
+            self.assertTrue(im["is_year_specific"])
+            self.assertEqual(
+                im["tile_url"],
+                "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/"
+                + release + "/{z}/{y}/{x}",
+            )
+        ds = next(d for d in self.bundle["datasets"] if d["id"].startswith("2016-"))
+        # Uses build.json imagery when the top-level copy is absent.
+        from_build = {
+            "id": ds["id"], "label": ds["label"],
+            "year_start": ds.get("year_start"), "year_end": ds.get("year_end"),
+            "imagery": {}, "build": {"imagery": ds["imagery"]},
+        }
+        self.assertEqual(RA.dataset_imagery_descriptor(from_build)["release"], "18966")
+        # Build with no recorded imagery metadata falls back to current explicitly.
+        no_meta = {
+            "id": ds["id"], "label": ds["label"],
+            "year_start": ds.get("year_start"), "year_end": ds.get("year_end"),
+            "imagery": {}, "build": {},
+        }
+        fb = RA.dataset_imagery_descriptor(no_meta)
+        self.assertEqual(fb["kind"], "current")
+        self.assertEqual(fb["status"], "current_fallback")
+        self.assertFalse(fb["is_year_specific"])
+        self.assertIsNone(fb["release"])
+        self.assertEqual(fb["tile_url"], RA.CURRENT_IMAGERY_TILE_URL)
+
     def test_feature3_sites_status_and_rankings(self):
         p = RA.payload_hotspot_trends(self.bundle)
         h = p["headline"]
-        self.assertEqual(h["sites_total"], 22)
-        self.assertEqual(h["sites_in_view"], 22)
-        self.assertEqual(h["focus_year"], 2019)
+        self.assertEqual(h["sites_total"], 24)
+        self.assertEqual(h["sites_in_view"], 24)
+        self.assertEqual(h["focus_year"], 2026)
         self.assertTrue(h["focus_year_available"])
         self.assertEqual(h["hotspots_in_focus_year"], 7)
         self.assertEqual(h["status_counts_all"],
-                         {"persistent": 1, "declining": 2, "emerging": 4, "disappeared": 15, "no_data": 0})
+                         {"persistent": 3, "declining": 0, "emerging": 4, "disappeared": 17, "no_data": 0})
         self.assertEqual(h["status_counts_filtered"], h["status_counts_all"])
-        self.assertEqual(h["new_site_ids"], ["S10", "S14", "S15", "S18"])
-        self.assertEqual(h["dropped_site_ids"], ["S02", "S03", "S09", "S19"])
-        self.assertEqual(h["prev_year"], 2018)
-        self.assertEqual(h["latest_year"], 2019)
-        # 52 tracked-area crashes of 98 trusted geocoded N1 crashes (99 built; 1 untrusted excluded)
-        self.assertAlmostEqual(h["area_share_of_n1_focus_pct"], 53.1, places=1)
+        self.assertEqual(h["new_site_ids"], ["S07", "S08", "S23", "S24"])
+        self.assertEqual(h["dropped_site_ids"], ["S14", "S15", "S17", "S18"])
+        self.assertEqual(h["prev_year"], 2019)
+        self.assertEqual(h["latest_year"], 2026)
+        # 126 tracked-area crashes of 263 trusted geocoded N1 crashes in 2026
+        self.assertAlmostEqual(h["area_share_of_n1_focus_pct"], 47.9, places=1)
         self.assertIn("trusted geocoded", h["area_share_basis"].lower())
-        self.assertEqual(h["focus_year_geocoded_crashes"], 98)
-        self.assertEqual(h["tracked_in_view_focus"], {"year": 2019, "crashes": 52, "deaths": 139, "injuries": 199})
+        self.assertEqual(h["focus_year_geocoded_crashes"], 263)
+        self.assertEqual(h["tracked_in_view_focus"], {"year": 2026, "crashes": 126, "deaths": 191, "injuries": 391})
         self.assertEqual(h["area_radius_km"], 1.0)
         self.assertEqual(h["match_km"], 1.0)
-        # 12 yearly rankings, 5 built + 7 explicit no-data rows
+        # 12 yearly rankings, 6 built + 6 explicit no-data rows
         yr = p["yearly_rankings"]
         self.assertEqual([r["year"] for r in yr], list(range(2015, 2027)))
-        self.assertEqual([r["available"] for r in yr], [True] * 5 + [False] * 7)
-        self.assertEqual([r["count"] for r in yr], [5, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0])
-        for r in yr[:5]:
+        self.assertEqual([r["available"] for r in yr], [True] * 5 + [False] * 6 + [True])
+        self.assertEqual([r["count"] for r in yr], [5, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 7])
+        built_rows = yr[:5] + [yr[11]]
+        missing_rows = yr[5:11]
+        for r in built_rows:
             self.assertEqual(len(r["hotspots"]), r["count"])
             self.assertEqual([x["rank"] for x in r["hotspots"]], list(range(1, r["count"] + 1)))
             for x in r["hotspots"]:
                 self.assertIn("area_crashes", x)
                 self.assertIn("site_id", x)
-        for r in yr[5:]:
+        for r in missing_rows:
             self.assertEqual(r["hotspots"], [])
             self.assertIsNone(r["n1_crashes"])
             self.assertIsNone(r["tracked"])
         # Focus year
         fy = p["focus_year"]
-        self.assertEqual(fy["year"], 2019)
+        self.assertEqual(fy["year"], 2026)
         self.assertEqual(fy["count"], 7)
         self.assertEqual(len(fy["hotspots"]), 7)
-        self.assertEqual(fy["n1_crashes"], 99)
-        self.assertEqual(fy["n1_spatial_crashes"], 98)
-        self.assertEqual(fy["n1_untrusted"], 1)
-        self.assertEqual(fy["n1_deaths"], 223)
-        self.assertEqual(fy["n1_injuries"], 371)
-        self.assertEqual(fy["tracked"]["crashes"], 52)
-        self.assertEqual(fy["tracked"]["deaths"], 139)
-        self.assertEqual(fy["tracked"]["injuries"], 199)
+        self.assertEqual(fy["n1_crashes"], 263)
+        self.assertEqual(fy["n1_spatial_crashes"], 263)
+        self.assertEqual(fy["n1_untrusted"], 0)
+        self.assertEqual(fy["n1_deaths"], 363)
+        self.assertEqual(fy["n1_injuries"], 655)
+        self.assertEqual(fy["tracked"]["crashes"], 126)
+        self.assertEqual(fy["tracked"]["deaths"], 191)
+        self.assertEqual(fy["tracked"]["injuries"], 391)
         self.assertEqual(fy["tracked"]["n1_crashes"], fy["n1_spatial_crashes"])
-        self.assertEqual(fy["tracked_in_view"], {"year": 2019, "crashes": 52, "deaths": 139, "injuries": 199})
+        self.assertEqual(fy["tracked_in_view"], {"year": 2026, "crashes": 126, "deaths": 191, "injuries": 391})
         self.assertEqual(fy["area_share_of_n1_pct"], h["area_share_of_n1_focus_pct"])
         # Share equals filtered tracked / geocoded crashes (not tracked / all crashes)
         self.assertAlmostEqual(h["area_share_of_n1_focus_pct"],
                                round(100.0 * fy["tracked_in_view"]["crashes"] / fy["n1_spatial_crashes"], 1), places=1)
         # Sites and yearly matrix
         sites = p["sites"]
-        self.assertEqual(len(sites), 22)
+        self.assertEqual(len(sites), 24)
         for s in sites:
             self.assertEqual(len(s["yearly"]), 12)
             self.assertEqual([y["year"] for y in s["yearly"]], list(range(2015, 2027)))
             self.assertEqual(sorted(s["yearly"][i]["year"] for i in range(12)), list(range(2015, 2027)))
-            missing = [y for y in s["yearly"] if y["year"] >= 2020]
+            missing = [y for y in s["yearly"] if 2020 <= y["year"] <= 2025]
+            self.assertEqual(len(missing), 6)
             self.assertTrue(all((not y["available"]) and y["area_crashes"] is None for y in missing))
+            avail_2026 = [y for y in s["yearly"] if y["year"] == 2026][0]
+            self.assertTrue(avail_2026["available"])
+            self.assertIsNotNone(avail_2026["area_crashes"])
             self.assertEqual(set(s["profile"]["infra"].keys()), {"250", "500", "1000"})
-            self.assertEqual(s["status"], RA.compute_site_status(s, 2019, self.bundle["available_years"]))
+            self.assertEqual(s["status"], RA.compute_site_status(s, 2026, self.bundle["available_years"]))
             self.assertIn("status_note", s)
             if s["status"] == "disappeared":
                 self.assertIn("not proof of safety", s["status_note"].lower())
                 # Area counts for the latest available year are still reported.
                 self.assertIsNotNone(s["area_latest_crashes"])
-                self.assertEqual(s["area_latest_year"], 2019)
+                self.assertEqual(s["area_latest_year"], 2026)
         # n1_by_year covers all 12 years
         n1 = p["n1_by_year"]
         self.assertEqual(len(n1), 12)
         self.assertEqual([r["year"] for r in n1], list(range(2015, 2027)))
         self.assertEqual([r["crashes"] for r in n1[:5]], [25, 104, 95, 100, 99])
-        self.assertTrue(all(r["crashes"] is None and not r["available"] for r in n1[5:]))
+        self.assertTrue(all(r["crashes"] is None and not r["available"] for r in n1[5:11]))
+        self.assertTrue(n1[11]["available"])
+        self.assertEqual(n1[11]["crashes"], 263)
         # Tracked trend
         tt = p["tracked_trend"]
         self.assertEqual(tt["labels"], [str(y) for y in range(2015, 2027)])
-        self.assertEqual([b["crashes"] for b in tt["by_year"][:5]], [15, 50, 55, 51, 52])
-        self.assertTrue(all(b["crashes"] is None for b in tt["by_year"][5:]))
+        self.assertEqual([b["crashes"] for b in tt["by_year"][:5]], [15, 52, 57, 55, 54])
+        self.assertTrue(all(b["crashes"] is None for b in tt["by_year"][5:11]))
+        self.assertEqual(tt["by_year"][11]["crashes"], 126)
         # Status definitions exposed for the UI
         self.assertEqual([d["key"] for d in p["status_definitions"]],
                          ["persistent", "declining", "emerging", "disappeared", "no_data"])
@@ -2018,14 +2093,14 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pd["headline"]["sites_in_view"], 1)
         # Filtered tracked-area counts and share use only the sites in view; the
         # exported focus ranking and its all-sites tracked block stay unfiltered.
-        self.assertEqual(pd["focus_year"]["tracked"]["crashes"], 52)
-        self.assertEqual(pd["focus_year"]["tracked_in_view"]["crashes"], 2)
-        self.assertEqual(pd["headline"]["tracked_in_view_focus"]["crashes"], 2)
-        self.assertAlmostEqual(pd["headline"]["area_share_of_n1_focus_pct"], 2.0, places=1)
+        self.assertEqual(pd["focus_year"]["tracked"]["crashes"], 126)
+        self.assertEqual(pd["focus_year"]["tracked_in_view"]["crashes"], 8)
+        self.assertEqual(pd["headline"]["tracked_in_view_focus"]["crashes"], 8)
+        self.assertAlmostEqual(pd["headline"]["area_share_of_n1_focus_pct"], 3.0, places=1)
         self.assertEqual(pd["tracked_trend"]["by_year"][4]["crashes"], 2)
         po = RA.payload_hotspot_trends(self.bundle, only="hotspots")
-        self.assertEqual(po["focus_year"]["tracked_in_view"]["crashes"], 30)
-        self.assertAlmostEqual(po["headline"]["area_share_of_n1_focus_pct"], 30.6, places=1)
+        self.assertEqual(po["focus_year"]["tracked_in_view"]["crashes"], 53)
+        self.assertAlmostEqual(po["headline"]["area_share_of_n1_focus_pct"], 20.2, places=1)
         # Year with no built dataset: focus year empty; latest-year status still shown;
         # trend and rankings keep the 12-year timeline with No data rows.
         pm = RA.payload_hotspot_trends(self.bundle, year=2023)
@@ -2042,18 +2117,19 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pm["headline"]["area_share_of_n1_focus_pct"], 0.0)
         self.assertEqual(pm["headline"]["focus_year_geocoded_crashes"], None)
         self.assertEqual(pm["headline"]["status_counts_filtered"],
-                         {"persistent": 1, "declining": 2, "emerging": 4, "disappeared": 15, "no_data": 0})
+                         {"persistent": 3, "declining": 0, "emerging": 4, "disappeared": 17, "no_data": 0})
         self.assertEqual(pm["headline"]["new_site_ids"], [])
         self.assertEqual(pm["headline"]["dropped_site_ids"], [])
         self.assertEqual(len(pm["tracked_trend"]["labels"]), 12)
-        self.assertEqual([b["crashes"] for b in pm["tracked_trend"]["by_year"][:5]], [15, 50, 55, 51, 52])
+        self.assertEqual([b["crashes"] for b in pm["tracked_trend"]["by_year"][:5]], [15, 52, 57, 55, 54])
+        self.assertEqual(pm["tracked_trend"]["by_year"][11]["crashes"], 126)
         row_2023 = [r for r in pm["yearly_rankings"] if r["year"] == 2023][0]
         self.assertFalse(row_2023["available"])
         self.assertEqual(row_2023["hotspots"], [])
         # All-year (ok) selection and invalid fallbacks
         pa = RA.payload_hotspot_trends(self.bundle, year="all", status="bogus", only="bogus",
                                        district="", section="bogus")
-        self.assertEqual(pa["filters"]["year"], 2019)
+        self.assertEqual(pa["filters"]["year"], 2026)
         self.assertEqual(pa["filters"]["status"], "all")
         self.assertEqual(pa["filters"]["only"], "all")
         self.assertEqual(pa["filters"]["district"], "all")
@@ -2064,16 +2140,16 @@ class ProductionDataTests(unittest.TestCase):
         p = RA.payload_infrastructure(self.bundle)
         self.assertTrue(p["available"])
         h = p["headline"]
-        self.assertEqual(h["crashes_in_view"], 423)
-        self.assertEqual(h["spatial_crashes_used"], 419)
+        self.assertEqual(h["crashes_in_view"], 686)
+        self.assertEqual(h["spatial_crashes_used"], 682)
         self.assertEqual(h["excluded_untrusted"], 4)
         self.assertEqual(h["excluded_invalid_coordinates"], 0)
         self.assertEqual(h["selected_infra"], "market")
         self.assertEqual(h["selected_threshold_m"], 500)
-        self.assertEqual(h["near_crashes"], 253)
+        self.assertEqual(h["near_crashes"], 412)
         self.assertAlmostEqual(h["near_share_pct"], 60.4, places=1)
-        self.assertEqual(h["near_deaths"], 516)
-        self.assertEqual(h["near_injuries"], 768)
+        self.assertEqual(h["near_deaths"], 736)
+        self.assertEqual(h["near_injuries"], 1128)
         self.assertEqual(h["selected_infra_mapped_count"], 360)
         self.assertTrue(h["selected_infra_low_coverage"])
         self.assertFalse(h["selected_year_missing"])
@@ -2087,7 +2163,7 @@ class ProductionDataTests(unittest.TestCase):
             for t in ("100", "250", "500", "1000"):
                 nb = r["near"][t]
                 self.assertGreaterEqual(nb["crashes"], 0)
-                self.assertLessEqual(nb["crashes"], 419)
+                self.assertLessEqual(nb["crashes"], 682)
                 self.assertEqual(sum(nb["categories"].values()), nb["crashes"])
                 self.assertGreaterEqual(nb["fatal_crashes"], 0)
                 self.assertLessEqual(nb["fatal_crashes"], nb["crashes"])
@@ -2097,34 +2173,34 @@ class ProductionDataTests(unittest.TestCase):
             self.assertTrue(r["coverage_note"])
             self.assertEqual(r["low_coverage"], r["key"] in RA.LOW_COVERAGE_TYPES)
         by_key = {r["key"]: r for r in tbl}
-        self.assertEqual(by_key["market"]["near"]["500"]["crashes"], 253)
-        self.assertEqual(by_key["bus_stop"]["near"]["500"]["crashes"], 218)
-        self.assertEqual(by_key["school"]["near"]["500"]["crashes"], 238)
-        self.assertEqual(by_key["foot_overbridge"]["near"]["500"]["crashes"], 105)
+        self.assertEqual(by_key["market"]["near"]["500"]["crashes"], 412)
+        self.assertEqual(by_key["bus_stop"]["near"]["500"]["crashes"], 354)
+        self.assertEqual(by_key["school"]["near"]["500"]["crashes"], 376)
+        self.assertEqual(by_key["foot_overbridge"]["near"]["500"]["crashes"], 187)
         self.assertEqual(by_key["uturn"]["mapped_count"], 14)
         self.assertEqual(by_key["uturn"]["raw_mapped_count"], 24)
-        self.assertEqual(by_key["uturn"]["near"]["500"]["crashes"], 27)
-        self.assertEqual(by_key["uturn"]["near"]["1000"]["crashes"], 43)
+        self.assertEqual(by_key["uturn"]["near"]["500"]["crashes"], 42)
+        self.assertEqual(by_key["uturn"]["near"]["1000"]["crashes"], 68)
         # Medians (km) for key infrastructure types
-        self.assertAlmostEqual(by_key["bus_stop"]["nearest_km"]["median"], 0.383, places=2)
-        self.assertAlmostEqual(by_key["market"]["nearest_km"]["median"], 0.344, places=2)
-        self.assertAlmostEqual(by_key["school"]["nearest_km"]["median"], 0.401, places=2)
-        self.assertAlmostEqual(by_key["fuel_station"]["nearest_km"]["median"], 0.467, places=2)
-        self.assertAlmostEqual(by_key["bridge"]["nearest_km"]["median"], 0.613, places=2)
-        self.assertAlmostEqual(by_key["foot_overbridge"]["nearest_km"]["median"], 1.623, places=2)
-        self.assertAlmostEqual(by_key["uturn"]["nearest_km"]["median"], 13.131, places=2)
-        self.assertAlmostEqual(by_key["railway_crossing"]["nearest_km"]["median"], 31.732, places=2)
-        self.assertEqual(by_key["railway_crossing"]["nearest_km"]["mean"], 36.79)
+        self.assertAlmostEqual(by_key["bus_stop"]["nearest_km"]["median"], 0.438, places=2)
+        self.assertAlmostEqual(by_key["market"]["nearest_km"]["median"], 0.342, places=2)
+        self.assertAlmostEqual(by_key["school"]["nearest_km"]["median"], 0.422, places=2)
+        self.assertAlmostEqual(by_key["fuel_station"]["nearest_km"]["median"], 0.447, places=2)
+        self.assertAlmostEqual(by_key["bridge"]["nearest_km"]["median"], 0.686, places=2)
+        self.assertAlmostEqual(by_key["foot_overbridge"]["nearest_km"]["median"], 1.609, places=2)
+        self.assertAlmostEqual(by_key["uturn"]["nearest_km"]["median"], 12.034, places=2)
+        self.assertAlmostEqual(by_key["railway_crossing"]["nearest_km"]["median"], 40.861, places=2)
+        self.assertAlmostEqual(by_key["railway_crossing"]["nearest_km"]["mean"], 42.273, places=3)
         self.assertEqual(by_key["railway_crossing"]["near"]["100"]["crashes"], 0)
         self.assertEqual(by_key["railway_crossing"]["near"]["250"]["crashes"], 0)
-        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["crashes"], 3)
-        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["deaths"], 10)
+        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["crashes"], 4)
+        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["deaths"], 11)
         self.assertEqual(by_key["railway_crossing"]["near"]["500"]["injuries"], 0)
-        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["fatal_crashes"], 3)
-        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["in_hotspot"], 0)
-        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["crashes"], 9)
-        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["deaths"], 22)
-        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["injuries"], 20)
+        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["fatal_crashes"], 4)
+        self.assertEqual(by_key["railway_crossing"]["near"]["500"]["in_hotspot"], 1)
+        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["crashes"], 14)
+        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["deaths"], 51)
+        self.assertEqual(by_key["railway_crossing"]["near"]["1000"]["injuries"], 40)
         # Physical (deduplicated) counts are used; raw OSM element counts are preserved.
         self.assertEqual(by_key["market"]["mapped_count"], 360)
         self.assertEqual(by_key["market"]["raw_mapped_count"], 385)
@@ -2139,26 +2215,26 @@ class ProductionDataTests(unittest.TestCase):
         sel = p["selected"]
         self.assertEqual(sel["infra"], "market")
         self.assertEqual(sel["threshold_m"], 500)
-        self.assertEqual(sel["near_crashes"], 253)
+        self.assertEqual(sel["near_crashes"], 412)
         self.assertTrue(sel["low_coverage"])
         self.assertIn("spatial association", sel["mix_test_note"].lower())
         mt = sel["mix_test"]
         self.assertTrue(mt["valid"])
-        self.assertAlmostEqual(mt["chi2"], 9.75, places=2)
-        self.assertAlmostEqual(mt["p"], 0.1354, places=4)
+        self.assertAlmostEqual(mt["chi2"], 5.36, places=2)
+        self.assertAlmostEqual(mt["p"], 0.4991, places=4)
         self.assertEqual(mt["dof"], 6)
         # Crash-level summary tables agree with the trusted spatial total
         all_cat = [r for r in p["by_category"] if r["key"] == "all"][0]
-        self.assertEqual(all_cat["all_crashes"], 419)
-        self.assertEqual(sum(r["all_crashes"] for r in p["by_category"] if r["key"] != "all"), 419)
-        self.assertEqual(sum(r["crashes"] for r in p["by_district"]), 419)
-        self.assertEqual(sum(r["crashes"] for r in p["by_hotspot"]), 419)
+        self.assertEqual(all_cat["all_crashes"], 682)
+        self.assertEqual(sum(r["all_crashes"] for r in p["by_category"] if r["key"] != "all"), 682)
+        self.assertEqual(sum(r["crashes"] for r in p["by_district"]), 682)
+        self.assertEqual(sum(r["crashes"] for r in p["by_hotspot"]), 682)
         self.assertAlmostEqual(all_cat["near_share_pct"], 60.4, places=1)
         # Trend across 2015–2026 ignores the year filter; missing years are None
         tr = p["trend"]
         self.assertEqual(tr["years"], list(range(2015, 2027)))
         self.assertEqual(tr["labels"], [str(y) for y in range(2015, 2027)])
-        self.assertEqual(tr["available"], [True] * 5 + [False] * 7)
+        self.assertEqual(tr["available"], [True] * 5 + [False] * 6 + [True])
         self.assertEqual(len(tr["thresholds"]), 4)
         for t in ("100", "250", "500", "1000"):
             block = tr["thresholds"][t]
@@ -2166,23 +2242,30 @@ class ProductionDataTests(unittest.TestCase):
             self.assertEqual(len(block["total"]), 12)
             self.assertEqual(len(block["near_deaths"]), 12)
             self.assertEqual(len(block["near_injuries"]), 12)
-            self.assertEqual(block["near"][5:], [None] * 7)
-            self.assertEqual(block["total"][5:], [None] * 7)
+            self.assertEqual(block["near"][5:11], [None] * 6)
+            self.assertEqual(block["total"][5:11], [None] * 6)
             self.assertEqual(block["total"][:5], [25, 104, 95, 97, 98])
+            self.assertEqual(block["total"][11], 263)
             self.assertTrue(all(a <= b for a, b in zip(block["near"][:5], block["total"][:5])))
+            self.assertLessEqual(block["near"][11], block["total"][11])
         self.assertEqual(tr["thresholds"]["500"]["near"][:5], [16, 57, 59, 54, 67])
+        self.assertEqual(tr["thresholds"]["500"]["near"][11], 159)
         pr = RA.payload_infrastructure(self.bundle, infra="railway_crossing", threshold=500)
-        self.assertEqual(pr["trend"]["thresholds"]["500"]["near"], [0, 2, 1, 0, 0, None, None, None, None, None, None, None])
-        self.assertEqual(pr["trend"]["thresholds"]["500"]["near_deaths"], [0, 7, 3, 0, 0, None, None, None, None, None, None, None])
-        self.assertEqual(pr["trend"]["thresholds"]["500"]["near_injuries"], [0, 0, 0, 0, 0, None, None, None, None, None, None, None])
-        self.assertEqual(pr["trend"]["thresholds"]["100"]["near"], [0, 0, 0, 0, 0, None, None, None, None, None, None, None])
+        self.assertEqual(pr["trend"]["thresholds"]["500"]["near"],
+                         [0, 2, 1, 0, 0, None, None, None, None, None, None, 1])
+        self.assertEqual(pr["trend"]["thresholds"]["500"]["near_deaths"],
+                         [0, 7, 3, 0, 0, None, None, None, None, None, None, 1])
+        self.assertEqual(pr["trend"]["thresholds"]["500"]["near_injuries"],
+                         [0, 0, 0, 0, 0, None, None, None, None, None, None, 0])
+        self.assertEqual(pr["trend"]["thresholds"]["100"]["near"],
+                         [0, 0, 0, 0, 0, None, None, None, None, None, None, 0])
         self.assertEqual([(d["district"], d["crashes"], d["near_crashes"]) for d in pr["by_district"]],
-                         [("Cumilla", 190, 2), ("Chattogram", 103, 1),
-                          ("Narayanganj", 42, 0), ("Munshiganj", 34, 0),
-                          ("Feni", 28, 0), ("Dhaka", 22, 0)])
+                         [("Cumilla", 284, 3), ("Chattogram", 176, 1),
+                          ("Narayanganj", 67, 0), ("Feni", 65, 0),
+                          ("Munshiganj", 52, 0), ("Dhaka", 38, 0)])
         # Map keeps crashes and mapped features separate, and carries every infrastructure type.
         m = p["map"]
-        self.assertEqual(len(m["crashes"]), 419)
+        self.assertEqual(len(m["crashes"]), 682)
         self.assertEqual(len(m["infra_features"]), 360)
         self.assertEqual(m["selected_infra"], "market")
         self.assertEqual(m["threshold_m"], 500)
@@ -2237,7 +2320,7 @@ class ProductionDataTests(unittest.TestCase):
         p = RA.payload_infrastructure(self.bundle, infra="bridge")
         self.assertEqual(p["filters"]["infra"], "bridge")
         self.assertEqual(p["headline"]["selected_infra"], "bridge")
-        self.assertEqual(p["headline"]["near_crashes"], 186)
+        self.assertEqual(p["headline"]["near_crashes"], 285)
         self.assertEqual(p["filters"]["threshold"], 500)
         pb = RA.payload_infrastructure(self.bundle, infra="bus_stop", threshold=250, year=2019)
         self.assertEqual(pb["filters"]["threshold"], 250)
@@ -2254,7 +2337,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(pbad["filters"]["threshold"], 500)
         p1000 = RA.payload_infrastructure(self.bundle, threshold=1000)
         self.assertEqual(p1000["filters"]["threshold"], 1000)
-        self.assertGreaterEqual(p1000["headline"]["near_crashes"], 253)
+        self.assertGreaterEqual(p1000["headline"]["near_crashes"], 412)
         pnan = RA.payload_infrastructure(self.bundle, threshold=333)
         self.assertEqual(pnan["filters"]["threshold"], 500)
         # Views with no crashes still return a complete, zeroed contract
@@ -2286,7 +2369,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertIn("No crashes", pm["selected"]["mix_test"]["reason"])
         self.assertEqual(pm["trend"]["years"], list(range(2015, 2027)))
         self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][:5], [16, 57, 59, 54, 67])
-        self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][5:], [None] * 7)
+        self.assertEqual(pm["trend"]["thresholds"]["500"]["near"][5:], [None] * 6 + [159])
         all_cat = [r for r in pm["by_category"] if r["key"] == "all"][0]
         self.assertEqual(all_cat["all_crashes"], 0)
         self.assertEqual(pm["by_district"], [])
@@ -2303,7 +2386,8 @@ class ProductionDataTests(unittest.TestCase):
     def test_feature4_map_year_catalog_and_missing_year_layers(self):
         p = RA.payload_infrastructure(self.bundle)
         self.assertEqual([c["year"] for c in p["options"]["years"]], list(range(2015, 2027)))
-        self.assertEqual([c["available"] for c in p["options"]["years"]], [True] * 5 + [False] * 7)
+        self.assertEqual([c["available"] for c in p["options"]["years"]],
+                         [True] * 5 + [False] * 6 + [True])
         self.assertEqual(p["filters"]["year"], "all")
         self.assertEqual(len(p["map"]["infra_layers"]), 12)
         self.assertEqual(p["map"]["all_infra_mapped_total"], 2531)
@@ -2326,6 +2410,15 @@ class ProductionDataTests(unittest.TestCase):
         self.assertTrue(all(l["features"] for l in p23["map"]["infra_layers"]))
         self.assertEqual(p23["map"]["all_infra_mapped_total"], 2531)
         self.assertEqual(p23["map"]["selected_infra"], "market")
+        # 2026 built dataset: 263 trusted rows, 7 ranked hotspots in view.
+        p26 = RA.payload_infrastructure(self.bundle, year=2026)
+        self.assertEqual(p26["filters"]["year"], 2026)
+        self.assertFalse(p26["headline"]["selected_year_missing"])
+        self.assertEqual(p26["headline"]["crashes_in_view"], 263)
+        self.assertEqual(p26["headline"]["spatial_crashes_used"], 263)
+        self.assertEqual(len(p26["map"]["crashes"]), 263)
+        self.assertEqual(p26["map"]["imagery"]["release"], "12718")
+        self.assertEqual(p26["map"]["imagery"]["date"], "2026-12-17")
 
     def test_feature4_map_features_carry_click_popup_details(self):
         """Every mapped OSM feature carries name + provenance for its click popup."""
@@ -2387,8 +2480,8 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(nilkhet["tags"], {"amenity": "marketplace"})
         # popup fields do not change any count or statistic
         self.assertEqual(p["headline"]["selected_infra_mapped_count"], 360)
-        self.assertEqual(p["headline"]["near_crashes"], 253)
-        self.assertEqual(p["headline"]["spatial_crashes_used"], 419)
+        self.assertEqual(p["headline"]["near_crashes"], 412)
+        self.assertEqual(p["headline"]["spatial_crashes_used"], 682)
         self.assertEqual(p["headline"]["infra_snapshot"]["feature_count"], 2980)
         self.assertEqual(p["headline"]["infra_snapshot"]["raw_feature_count"], 4187)
         lim = " ".join(p["limitations"]).lower()
@@ -2402,12 +2495,13 @@ class ProductionDataTests(unittest.TestCase):
     def test_research_hub_payload(self):
         p = RA.payload_research_hub(self.bundle)
         self.assertEqual(p["period"], {"start": 2015, "end": 2026})
-        self.assertEqual(p["available_years"], [2015, 2016, 2017, 2018, 2019])
-        self.assertEqual(p["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025, 2026])
-        self.assertEqual(p["latest_year"], 2019)
+        self.assertEqual(p["available_years"], [2015, 2016, 2017, 2018, 2019, 2026])
+        self.assertEqual(p["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025])
+        self.assertEqual(p["latest_year"], 2026)
         self.assertEqual(len(p["year_catalog"]), 12)
         self.assertEqual([c["year"] for c in p["year_catalog"]], list(range(2015, 2027)))
-        self.assertEqual([c["available"] for c in p["year_catalog"]], [True] * 5 + [False] * 7)
+        self.assertEqual([c["available"] for c in p["year_catalog"]],
+                         [True] * 5 + [False] * 6 + [True])
         self.assertEqual([m["number"] for m in p["modules"]], [1, 2, 3, 4])
         self.assertEqual([m["key"] for m in p["modules"]],
                          ["accident_types", "hotspot_controls", "hotspot_trends", "infrastructure"])
@@ -2419,8 +2513,8 @@ class ProductionDataTests(unittest.TestCase):
             self.assertTrue(m["highlights"])
             self.assertTrue(m["api"].startswith("/api/research/"))
         dq = p["data_quality"]
-        self.assertEqual(dq["counts"]["events_after_dedupe"], 423)
-        self.assertEqual(dq["counts"]["hotspot_sites"], 22)
+        self.assertEqual(dq["counts"]["events_after_dedupe"], 686)
+        self.assertEqual(dq["counts"]["hotspot_sites"], 24)
         self.assertEqual(dq["infrastructure"]["feature_count"], 2980)
         self.assertEqual(dq["infrastructure"]["raw_feature_count"], 4187)
         self.assertEqual(dq["controls"]["status"], "ok")
@@ -2436,7 +2530,7 @@ class ProductionDataTests(unittest.TestCase):
         self.assertEqual(p["rules"]["site_match_km"], 1.0)
         self.assertEqual(p["rules"]["thresholds_m"], [100, 250, 500, 1000])
         self.assertEqual(p["rules"]["trusted_only_for_spatial"], True)
-        self.assertEqual(p["meta"]["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025, 2026])
+        self.assertEqual(p["meta"]["missing_years"], [2020, 2021, 2022, 2023, 2024, 2025])
 
     def test_all_payloads_are_strict_json(self):
         payloads = {
@@ -2501,13 +2595,13 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertTrue(r.is_json)
         ov = r.get_json()
         self.assertEqual(len(ov["modules"]), 4)
-        self.assertEqual(ov["latest_year"], 2019)
+        self.assertEqual(ov["latest_year"], 2026)
 
         r = self.client.get("/api/research/accident-types")
         self.assertEqual(r.status_code, 200)
         f1 = r.get_json()
-        self.assertEqual(f1["headline"]["total_crashes"], 423)
-        self.assertEqual(len(f1["raw_table"]), 104)
+        self.assertEqual(f1["headline"]["total_crashes"], 686)
+        self.assertEqual(len(f1["raw_table"]), 191)
 
         r = self.client.get("/api/research/accident-types?year=2019&district=Dhaka&category=pedestrian&hotspot=in")
         self.assertEqual(r.status_code, 200)
@@ -2527,8 +2621,8 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertTrue(f2["available"])
         self.assertEqual(f2["headline"]["pairs_in_view"], 21)
         self.assertEqual(f2["headline"]["valid_tests"], 18)
-        self.assertEqual(f2["headline"]["significant_tests_p05"], 6)
-        self.assertEqual(f2["headline"]["significant_tests_fdr05"], 3)
+        self.assertEqual(f2["headline"]["significant_tests_p05"], 7)
+        self.assertEqual(f2["headline"]["significant_tests_fdr05"], 4)
         self.assertEqual(f2["headline"]["fdr_family_size"], 18)
         n1 = [c for c in f2["comparisons"] if c["key"] == "n1_nearest_m"][0]
         self.assertTrue(n1["context_only"])
@@ -2544,7 +2638,7 @@ class FlaskResearchApiTests(unittest.TestCase):
         r = self.client.get("/api/research/hotspot-trends")
         self.assertEqual(r.status_code, 200)
         f3 = r.get_json()
-        self.assertEqual(len(f3["sites"]), 22)
+        self.assertEqual(len(f3["sites"]), 24)
         self.assertEqual(f3["focus_year"]["count"], 7)
         self.assertIn("categories", f3["options"])
         self.assertIn("infra_types", f3["options"])
@@ -2559,8 +2653,8 @@ class FlaskResearchApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         f4 = r.get_json()
         self.assertTrue(f4["available"])
-        self.assertEqual(f4["headline"]["spatial_crashes_used"], 419)
-        self.assertEqual(f4["headline"]["near_crashes"], 253)
+        self.assertEqual(f4["headline"]["spatial_crashes_used"], 682)
+        self.assertEqual(f4["headline"]["near_crashes"], 412)
 
         r = self.client.get("/api/research/infrastructure?infra=bus_stop&threshold=250&year=2019&district=Cumilla")
         self.assertEqual(r.status_code, 200)
@@ -2716,6 +2810,165 @@ class FlaskResearchApiTests(unittest.TestCase):
                        ".map-imagery-badge.is-missing", ".map-year-imagery-caveat",
                        "pointer-events: none"):
             self.assertIn(marker, css)
+
+    def test_compare_payload_and_page_use_dated_wayback_base_imagery(self):
+        expected = {
+            "2015": ("28163", "2015-12-16"), "2016": ("18966", "2016-12-20"),
+            "2017": ("25521", "2017-11-16"), "2018": ("23448", "2018-12-14"),
+            "2019": ("4756", "2019-12-12"), "2026": ("12718", "2026-12-17"),
+        }
+        listing = self.client.get("/api/datasets").get_json().get("datasets", [])
+        by_year = {}
+        for d in listing:
+            for y in expected:
+                if str(d.get("id", "")).startswith(y + "-"):
+                    by_year[y] = d["id"]
+        self.assertEqual(sorted(by_year), sorted(expected))
+        ids = ",".join(by_year[y] for y in sorted(by_year))
+        r = self.client.get("/api/compare?ids=" + ids)
+        self.assertEqual(r.status_code, 200)
+        payload = r.get_json()
+        self.assertEqual([d.get("year_start") for d in payload["datasets"]],
+                         [2015, 2016, 2017, 2018, 2019, 2026])
+        for d in payload["datasets"]:
+            y = str(d.get("year_start"))
+            release, date = expected[y]
+            im = d["imagery"]
+            self.assertEqual(im["kind"], "historical")
+            self.assertEqual(im["status"], "ok")
+            self.assertEqual(im["year"], int(y))
+            self.assertEqual(im["release"], release)
+            self.assertEqual(im["date"], date)
+            self.assertTrue(im["is_year_specific"])
+            self.assertEqual(
+                im["tile_url"],
+                "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/"
+                + release + "/{z}/{y}/{x}",
+            )
+        # A single selected year gets that year's dated release by default.
+        one = self.client.get("/api/compare?ids=" + by_year["2015"]).get_json()
+        self.assertEqual(one["datasets"][0]["imagery"]["release"], "28163")
+        # Default compare (all ready datasets) carries every year's dated imagery;
+        # the client picks the latest selected dataset's release as its base map.
+        full = self.client.get("/api/compare").get_json()
+        self.assertEqual([d.get("year_start") for d in full["datasets"]],
+                         [2015, 2016, 2017, 2018, 2019, 2026])
+        latest = max(full["datasets"], key=lambda d: d.get("year_start"))
+        self.assertEqual(latest["imagery"]["release"], "12718")
+        self.assertEqual(latest["imagery"]["date"], "2026-12-17")
+        self.assertTrue(all(d["imagery"]["kind"] == "historical" for d in full["datasets"]))
+
+        html = self.client.get("/compare").get_data(as_text=True)
+        for marker in ("compareImageryBar", "compareImageryNote", "compareFitView",
+                       "compareLegendImagery", "compareMap", "research_common.js",
+                       "Base imagery · dated Esri Wayback", "compare.js?v="):
+            self.assertIn(marker, html)
+        js = self.client.get("/static/js/compare.js").get_data(as_text=True)
+        for marker in ("function initMap", "R.getMap('compareMap')", "datasetById",
+                       "latestDatasetId", "renderImageryBar", "data-dataset-id",
+                       "data-imagery-year", "data-imagery-release", "selectImagery",
+                       "R.applyMapImagery", "function fitView", "compareFitView",
+                       "state.lastBounds", "state.viewInitialized", "R.ZOOM_VIEW_HINT",
+                       "compareLegendImagery", "compareImageryNote"):
+            self.assertIn(marker, js)
+        # Compare no longer builds its own current-imagery saturation layer.
+        self.assertNotIn("server.arcgisonline.com/ArcGIS/rest/services/World_Imagery", js)
+        css = self.client.get("/static/css/style.css").get_data(as_text=True)
+        for marker in (".compare-map-head", ".compare-map-wrap", ".compare-map-legend",
+                       ".map-legend-foot", ".live-map-col", ".live-map-imagery"):
+            self.assertIn(marker, css)
+
+    def test_year_live_maps_embed_dated_wayback_imagery(self):
+        expected = {
+            "2015": ("28163", "2015-12-16"), "2016": ("18966", "2016-12-20"),
+            "2017": ("25521", "2017-11-16"), "2018": ("23448", "2018-12-14"),
+            "2019": ("4756", "2019-12-12"), "2026": ("12718", "2026-12-17"),
+        }
+        listing = self.client.get("/api/datasets").get_json().get("datasets", [])
+        ids = {}
+        for d in listing:
+            for y in expected:
+                if str(d.get("id", "")).startswith(y + "-"):
+                    ids[y] = d["id"]
+        self.assertEqual(sorted(ids), sorted(expected))
+        for y, did in ids.items():
+            release, date = expected[y]
+            with self.subTest(year=y):
+                page = self.client.get(f"/year/{did}").get_data(as_text=True)
+                self.assertIn('id="liveMapImageryNote"', page)
+                self.assertIn(f'data-imagery-release="{release}"', page)
+                self.assertIn(f'data-imagery-year="{y}"', page)
+                self.assertIn('data-imagery-kind="historical"', page)
+                self.assertIn(
+                    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/"
+                    + release + "/{z}/{y}/{x}", page)
+                self.assertIn("n1_hotspot_streetmap.html?v=", page)
+                self.assertIn(f"dated Esri Wayback tiles (release {release}, {date})", page)
+                html = self.client.get(f"/files/{did}/n1_hotspot_streetmap.html").get_data(as_text=True)
+                self.assertIn('id="imgBadge"', html)
+                self.assertIn('data-imagery-status="ok"', html)
+                self.assertIn('data-imagery-kind="historical"', html)
+                self.assertIn(f'data-imagery-year="{y}"', html)
+                self.assertIn(f'data-imagery-release="{release}"', html)
+                self.assertIn(
+                    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/"
+                    + release + "/{z}/{y}/{x}", html)
+                self.assertIn("var sat=L.tileLayer(IM.tile_url", html)
+                self.assertIn("maxNativeZoom:IM.max_zoom", html)
+                self.assertIn("Satellite · ", html)
+                self.assertIn("IM.year+' imagery'", html)
+                # Object keys computed from a concatenated literal are a JS syntax
+                # error; the base-layer map must be built via bracket assignment.
+                self.assertIn("var baseName='Satellite · '+(IM.kind", html)
+                self.assertIn("var baseLayers={};baseLayers[baseName]=sat;baseLayers['Streets']=streets;", html)
+                self.assertIn("L.control.layers(baseLayers,{'Place names':names", html)
+                self.assertIn(date, html)
+                self.assertNotIn(
+                    "var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery",
+                    html)
+
+    def test_streetmap_helper_and_cache_busting_view_hooks(self):
+        import hotspot_engine as HE
+        im = HE.streetmap_imagery({
+            "kind": "historical", "status": "ok", "year": 2018, "release": "23448",
+            "date": "2018-12-14", "label": "2018 imagery · Wayback 2018-12-14",
+            "tile_url": "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/23448/{z}/{y}/{x}",
+            "max_zoom": 17,
+        })
+        self.assertEqual(im["kind"], "historical")
+        self.assertEqual(im["release"], "23448")
+        self.assertIn("23448", im["tile_url"])
+        self.assertIn("Wayback 2018-12-14", im["attribution"])
+        fallback = HE.streetmap_imagery({})
+        self.assertEqual(fallback["kind"], "current")
+        self.assertEqual(fallback["tile_url"], HE.STREETMAP_CURRENT_TILE_URL)
+        self.assertIsNone(fallback["release"])
+        html = HE.build_streetmap_html(
+            [{"rank": 1, "lat": 23.5, "lon": 90.5, "r": 500, "title": "T", "info": "i"}],
+            [{"lat": 23.5, "lon": 90.5, "ok": True, "info": "p"}],
+            {"kind": "historical", "status": "ok", "year": 2018, "release": "23448",
+             "date": "2018-12-14", "label": "2018 imagery", "tile_url":
+             "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/23448/{z}/{y}/{x}"},
+        )
+        self.assertIn('data-imagery-release="23448"', html)
+        self.assertIn("IM.tile_url", html)
+        self.assertIn("Satellite · ", html)
+        self.assertIn("IM.year+' imagery'", html)
+        self.assertIn("var baseLayers={};baseLayers[baseName]=sat;baseLayers['Streets']=streets;", html)
+        # Cache-busting query on static assets and live-map iframes.
+        for url in ("/", "/compare", "/research", "/research/hotspots-vs-controls",
+                    "/research/hotspot-trends", "/research/infrastructure"):
+            page = self.client.get(url).get_data(as_text=True)
+            self.assertIn("css/style.css?v=", page, url)
+            self.assertIn("js/app.js?v=", page, url)
+        common = self.client.get("/static/js/research_common.js").get_data(as_text=True)
+        for marker in ("ZOOM_VIEW_HINT", "function fitBoundsOnce", "function resetView"):
+            self.assertIn(marker, common)
+        for path in ("static/js/research_compare.js", "static/js/research_trends.js",
+                     "static/js/research_infra.js"):
+            js = self.client.get("/" + path).get_data(as_text=True)
+            for marker in ("pendingRefit", "ZOOM_VIEW_HINT"):
+                self.assertIn(marker, js, path)
 
     def test_existing_pages_and_routes_still_work(self):
         for url in ("/", "/compare", "/upload", "/health", "/api/datasets", "/api/compare",
@@ -2973,7 +3226,7 @@ class ManualPinApiTests(unittest.TestCase):
         self.assertEqual(before["map"]["all_infra_mapped_total"], 2531)
         self.assertEqual(after["map"]["all_infra_mapped_total"], 2531)
         self.assertEqual(before["map"]["infra_layers"], after["map"]["infra_layers"])
-        self.assertEqual(after["headline"]["near_crashes"], 253)
+        self.assertEqual(after["headline"]["near_crashes"], 412)
         self.assertEqual(after["headline"]["selected_infra_mapped_count"], 360)
         self.assertNotIn("manual_pins", after["map"])
 

@@ -40,8 +40,26 @@ from hotspot_engine import (
     _canonical_columns, _read_csv, parse_date_series,
 )
 from github_store import GitHubStore
+import research_analysis as RA
 
 BASE = Path(__file__).resolve().parent
+
+
+def _asset_version() -> str:
+    """Cache-busting token based on the newest static asset or template edit."""
+    latest = 0.0
+    for folder in (BASE / "static", BASE / "templates"):
+        try:
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    latest = max(latest, path.stat().st_mtime)
+        except OSError:
+            pass
+    return str(int(latest))
+
+
+ASSET_VERSION = _asset_version()
+
 DATA = Path(os.environ.get("N1_DATA_DIR") or (BASE / "data")).expanduser().resolve()
 DATASETS_DIR = DATA / "datasets"
 TMP_DIR = DATA / "tmp"
@@ -659,7 +677,7 @@ def overview_payload(store: dict) -> dict:
 
 @app.context_processor
 def inject_store_state():
-    return {"store_info": GITHUB.summary()}
+    return {"store_info": GITHUB.summary(), "asset_version": ASSET_VERSION}
 
 
 @app.get("/health")
@@ -708,6 +726,7 @@ def year_page(dataset_id: str):
     return render_template(
         "year.html", ds=ds, peers=peers, active="years",
         palette=PALETTE, csv_url=url_for("serve_source", dataset_id=dataset_id),
+        imagery_desc=RA.dataset_imagery_descriptor(ds),
     )
 
 
@@ -1215,6 +1234,8 @@ def compare_payload(selected_ids: list[str], match_km: float = 2.0) -> dict:
             "method": build.get("summary", {}).get("method"),
             "holdout": build.get("summary", {}).get("holdout"),
             "built_at": ds.get("built_at"),
+            # Dated Esri Wayback imagery recorded in this dataset's own build.json.
+            "imagery": RA.dataset_imagery_descriptor(ds),
         })
         for h in build.get("hotspots", []):
             points.append({

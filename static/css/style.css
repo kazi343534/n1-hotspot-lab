@@ -749,6 +749,8 @@ p { margin: 0; }
   box-shadow: var(--shadow-sm);
 }
 .map-frame iframe { width: 100%; height: 100%; border: 0; }
+.live-map-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.live-map-imagery { margin: 0; font-size: 10.5px; line-height: 1.5; color: var(--ink-soft); }
 .side-card {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -1275,8 +1277,30 @@ p { margin: 0; }
 .compare-stats .stat-cell-accent .stat-kicker, .compare-stats .stat-cell-accent .stat-note { color: rgba(245, 240, 227, .6); }
 .compare-stats .stat-cell-accent strong { color: #ffc9b6; }
 
-.compare-map-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-sm); background: #d9dfd8; }
+.compare-map-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-sm); background: var(--card); }
+.compare-map-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px;
+  padding: 12px 14px 11px; border-bottom: 1px solid var(--line); background: var(--card);
+}
+.compare-map-head-main { min-width: 0; flex: 1 1 360px; }
+.compare-map-head .control-label { margin-bottom: 6px; }
+.compare-imagery-bar { margin-bottom: 2px; }
+.compare-map-head .map-year-note { max-width: 92ch; font-size: 10.5px; }
+.compare-map-wrap { position: relative; background: #d9dfd8; }
 .compare-map { height: clamp(440px, 62vh, 620px); }
+.compare-map-card .compare-map-legend {
+  position: static; z-index: auto; left: auto; bottom: auto; max-width: none;
+  border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--card); box-shadow: none;
+  padding: 10px 14px 11px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+}
+.compare-map-card .compare-map-legend .map-legend-title { flex: 1 0 100%; margin-bottom: 0; }
+.compare-map-card .compare-map-legend label {
+  padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fbf8f0;
+}
+.compare-map-card .compare-map-legend .map-legend-foot {
+  flex: 1 0 100%; margin-top: 2px; padding-top: 7px; border-top: 1px dashed var(--line);
+  font-size: 10px; font-weight: 600; line-height: 1.45; color: var(--ink-soft);
+}
 .map-legend {
   position: absolute; z-index: 500; left: 13px; bottom: 13px;
   background: rgba(255, 253, 248, .95); border: 1px solid var(--line);

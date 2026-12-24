@@ -5,7 +5,8 @@
   var R = window.N1Research;
   var state = {
     data: null, seq: 0, ready: false, group: 'all', year: 'all',
-    layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: []
+    layerOn: {}, infraGroups: [], infraGroupMap: {}, mapOrderLayers: [],
+    filterSig: null, pendingRefit: true
   };
 
   var GROUP_LABELS = {
@@ -322,7 +323,7 @@
         stat('Trusted crashes in view', (m.crashes || []).length) +
         '</div>' +
         '<p class="map-year-caveat">Default view keeps all ' + (p.pairs || []).length +
-        ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (2015–2019). ' +
+        ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (2015–2019, 2026). ' +
         'Choose a year above to see that year\'s ranked hotspots, active pairs, crash dots and year-specific hotspot land cover. ' +
         'Control land cover was segmented once using the matched hotspot\'s latest radius and imagery year, so it is not year-specific.</p>' +
         '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>';
@@ -362,16 +363,18 @@
     if (note) {
       var im = R.normalizeImagery(imagery);
       if (isAll) {
-        note.textContent = 'All built years (2015–2019): ' + (p.pairs || []).length + ' matched pairs and ' +
+        note.textContent = 'All built years (2015–2019, 2026): ' + (p.pairs || []).length + ' matched pairs and ' +
           (m.crashes || []).length + ' trusted crashes. Year chips switch the map only; filters and statistical tables stay unchanged. ' +
-          'Base map: ' + im.label + ' — pick a built year for that year’s dated Esri Wayback imagery.';
+          'Base map: ' + im.label + ' — pick a built year for that year’s dated Esri Wayback imagery. ' +
+          R.ZOOM_VIEW_HINT;
       } else if (missing) {
         note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. Mapped OSM infrastructure remains visible. ' +
-          'Base map: current Esri imagery (no historical ' + view.year + ' map is assigned).';
+          'Base map: current Esri imagery (no historical ' + view.year + ' map is assigned). ' +
+          R.ZOOM_VIEW_HINT;
       } else {
         note.textContent = view.year + ' built dataset: ' + view.active_pair_count + ' active matched pair(s), ' +
           view.ranked_site_count + ' ranked hotspot site(s) and ' + view.crash_count + ' trusted crash(es) in view. ' +
-          'Base map: ' + im.label + '.';
+          'Base map: ' + im.label + '. ' + R.ZOOM_VIEW_HINT;
       }
     }
   }
@@ -530,12 +533,17 @@
     state.mapOrderLayers = [links, crashes, ctls, hots];
     restackCompareMap(reg);
 
-    var coords = [];
-    (view.hotspots || []).forEach(function (h) { coords.push([h.lat, h.lon]); });
-    (view.controls || []).forEach(function (c) { coords.push([c.lat, c.lon]); });
-    if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
-    else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
-    else reg.map.setView([23.4, 90.9], 8);
+    // Only fit on first render or when a non-year filter changes. Switching
+    // the map year keeps the user's current zoom and centre.
+    if (state.pendingRefit) {
+      var coords = [];
+      (view.hotspots || []).forEach(function (h) { coords.push([h.lat, h.lon]); });
+      (view.controls || []).forEach(function (c) { coords.push([c.lat, c.lon]); });
+      if (coords.length) R.fitBounds(reg, coords, { padding: [30, 30], maxZoom: 12 });
+      else if (overlay.fitPts.length) R.fitBounds(reg, overlay.fitPts, { padding: [26, 26], maxZoom: 12 });
+      else reg.map.setView([23.4, 90.9], 8);
+      state.pendingRefit = false;
+    }
 
     renderYearSummary(p, view);
     renderSidePairs(p, view);
@@ -938,6 +946,11 @@
 
   function load() {
     var seq = ++state.seq;
+    var sig = JSON.stringify(params());
+    if (state.filterSig !== sig) {
+      state.filterSig = sig;
+      state.pendingRefit = true;
+    }
     state.year = 'all';
     var loading = el('compareLoading');
     var errEl = el('compareError');

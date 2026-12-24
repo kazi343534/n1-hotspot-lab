@@ -90,11 +90,23 @@
       <div class="eyebrow">Same road, same trouble</div>
       <h2>Recurring hotspot map</h2>
     </div>
-    <p class="section-aside">Each circle is a ranked hotspot in one selected year. Colours identify the year. Circles that sit on top of each other are the same stretch returning.</p>
+    <p class="section-aside">Each circle is a ranked hotspot in one selected year. Colours identify the year. Circles that sit on top of each other are the same stretch returning. The base map is the dated Esri Wayback satellite imagery recorded for the selected year — switch the imagery chips to compare the same hotspots and markers on another selected year’s base map without losing your zoom.</p>
   </div>
-  <div class="compare-map-card">
-    <div id="compareMap" class="compare-map" role="application" aria-label="Map of hotspots from each selected year"></div>
-    <div class="map-legend" id="mapLegend"></div>
+  <div class="compare-map-card" id="compareMapCard">
+    <div class="compare-map-head">
+      <div class="compare-map-head-main">
+        <span class="control-label">Base imagery · dated Esri Wayback</span>
+        <div class="map-year-bar compare-imagery-bar" id="compareImageryBar" role="group" aria-label="Base imagery year"></div>
+        <p class="map-year-note" id="compareImageryNote">Base map: dated Esri Wayback imagery recorded for the latest selected year. Switch the chips to compare each selected year’s own base map; hotspot circles and markers stay fixed and your zoom and centre are kept. Esri Wayback reuses unchanged tiles, so nearby years can look identical at low zoom — zoom in for the latest detail each release actually has.</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="compareFitView" title="Zoom back to all selected hotspot areas">Fit view</button>
+    </div>
+    <div class="compare-map-wrap">
+      <div id="compareMap" class="compare-map" role="application" aria-label="Map of hotspots from each selected year"></div>
+    </div>
+    <div class="map-legend compare-map-legend" id="mapLegend" aria-label="Years on this map and base imagery">
+      <div class="map-legend-foot" id="compareLegendImagery"></div>
+    </div>
   </div>
 </section>
 
@@ -149,7 +161,8 @@
 
 {% block scripts %}
 {% if ready_count > 0 %}
-<script src="{{ url_for('static', filename='js/compare.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_common.js') }}?v={{ asset_version }}"></script>
+<script src="{{ url_for('static', filename='js/compare.js') }}?v={{ asset_version }}"></script>
 <script>
   N1Compare.init({
     selected: {{ selected|tojson }},

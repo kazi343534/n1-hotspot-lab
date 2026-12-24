@@ -76,14 +76,14 @@
         <div class="eyebrow">Map</div>
         <h2 id="infraMapTitle">Crashes near the selected infrastructure</h2>
       </div>
-      <p class="section-aside">Every mapped infrastructure type in the OSM snapshot is drawn with its real geometry in a distinct colour (points, lines and polygons; multipart clusters show every member part). The selected type is drawn bold with a white casing; use the legend below the map to show/hide types or highlight another one. <strong>Click any mapped feature</strong> (bus stop, market, school, bridge, etc.) to see its name and OSM details; features with no name in OSM say so explicitly. Crashes within the threshold are orange dots, crashes farther away are pale grey. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items. Base imagery follows the map year: 2015–2019 use each year’s dated Esri Wayback tiles from its own build, while the all-built-years view and 2020–2026 use current Esri World Imagery. The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.</p>
+      <p class="section-aside">Every mapped infrastructure type in the OSM snapshot is drawn with its real geometry in a distinct colour (points, lines and polygons; multipart clusters show every member part). The selected type is drawn bold with a white casing; use the legend below the map to show/hide types or highlight another one. <strong>Click any mapped feature</strong> (bus stop, market, school, bridge, etc.) to see its name and OSM details; features with no name in OSM say so explicitly. Crashes within the threshold are orange dots, crashes farther away are pale grey. Distances are exact straight-line (great-circle) distances to mapped geometry, and feature counts are deduplicated physical items. Base imagery follows the map year: 2015–2019 and 2026 use each year’s dated Esri Wayback tiles from its own build, while the all-built-years view and 2020–2025 use current Esri World Imagery. The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.</p>
     </div>
     <div class="map-layout research-map-layout">
       <div class="infra-map-col">
         <div class="map-year-head">
           <div>
             <div class="eyebrow">Map year</div>
-            <p class="muted small map-year-note" id="infraMapYearNote">All built years: crash dots follow every built year. Year chips switch the map year; 2020–2026 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot. Base map: current Esri imagery — choose 2015–2019 for that year’s dated Esri Wayback imagery.</p>
+            <p class="muted small map-year-note" id="infraMapYearNote">All built years: crash dots follow every built year. Year chips switch the map year; 2020–2025 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot. Base map: current Esri imagery — choose 2015–2019 or 2026 for that year’s dated Esri Wayback imagery.</p>
           </div>
           <div class="map-year-bar" id="infraMapYearBar" role="group" aria-label="Map year"></div>
         </div>
@@ -249,6 +249,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/research_common.js') }}"></script>
-<script src="{{ url_for('static', filename='js/research_infra.js') }}"></script>
+<script src="{{ url_for('static', filename='js/research_common.js') }}?v={{ asset_version }}"></script>
+<script src="{{ url_for('static', filename='js/research_infra.js') }}?v={{ asset_version }}"></script>
 {% endblock %}
