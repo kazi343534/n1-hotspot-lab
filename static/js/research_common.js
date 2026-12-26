@@ -891,6 +891,44 @@ window.N1Research = (function () {
     return parts.join(', ');
   }
 
+  /* Year-qualified hotspot names: "Chandina Bus Stand (2018)".
+     All-years site views pass {latest: true} so a site name carries its
+     latest ranked year instead of pretending to belong to one year:
+     "Hasanpur, Gouripur (latest 2026)". */
+  function hotspotLabel(name, year, opts) {
+    var n = String(name === null || name === undefined ? '' : name).trim();
+    var y = String(year === null || year === undefined ? '' : year).trim();
+    if (!n) return '';
+    if (!y) return n;
+    var plain = '(' + y + ')';
+    var latest = '(latest ' + y + ')';
+    if (n.slice(-plain.length) === plain || n.slice(-latest.length) === latest) return n;
+    return n + ' (' + ((opts && opts.latest) ? 'latest ' : '') + y + ')';
+  }
+
+  /* Latest calendar year available for a site-like payload object (years_seen,
+     last_year or latest_year), or null when no year is recorded. */
+  function latestSeenYear(item) {
+    if (!item) return null;
+    var best = null;
+    (item.years_seen || []).forEach(function (y) {
+      var n = Number(y);
+      if (isFinite(n) && (best === null || n > best)) best = n;
+    });
+    if (best === null) {
+      [item.last_year, item.latest_year].forEach(function (y) {
+        if (y === null || y === undefined || y === '') return;
+        var n = Number(y);
+        if (isFinite(n) && (best === null || n > best)) best = n;
+      });
+    }
+    return best;
+  }
+
+  function hotspotLatestLabel(name, item) {
+    return hotspotLabel(name, latestSeenYear(item), { latest: true });
+  }
+
   function mapYearBar(bar, opts) {
     if (!bar) return;
     opts = opts || {};
@@ -940,6 +978,7 @@ window.N1Research = (function () {
     featureLabel: featureLabel, featurePopupHtml: featurePopupHtml,
     addMappedFeature: addMappedFeature, layerShape: layerShape,
     buildInfraOverlay: buildInfraOverlay, renderInfraLegend: renderInfraLegend,
-    restackVectorLayers: restackVectorLayers, builtYearsLabel: builtYearsLabel, mapYearBar: mapYearBar
+    restackVectorLayers: restackVectorLayers, builtYearsLabel: builtYearsLabel, mapYearBar: mapYearBar,
+    hotspotLabel: hotspotLabel, latestSeenYear: latestSeenYear, hotspotLatestLabel: hotspotLatestLabel
   };
 })();

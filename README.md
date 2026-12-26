@@ -273,6 +273,14 @@ Each ready dataset has six views:
 - **Downloads** — KML, ranked CSV, clean events CSV, standalone HTML map,
   overview PNG, close-ups, original source CSV, and a ZIP of everything.
 
+**Every hotspot name on a per-year page carries its dataset label.** The ranked
+list, close-up card titles and alt text, land-cover labels, hotspot filter
+options, download entries and the embedded standalone map popups/tooltips write
+names as `Name (label)` — for example `Chandina Bus Stand (2018)` and, for the
+repeated upload, `Fatehpur, Mohipal (2020 (3))`. New builds embed the label in
+`n1_hotspot_streetmap.html`; builds created before this change are qualified at
+serve time by `qualify_streetmap_html()` without rewriting files on disk.
+
 **Rebuild** re-runs the agent on the same source with new settings. **Delete**
 removes the source and every generated file.
 
@@ -361,6 +369,16 @@ and date, and explain that Esri Wayback reuses unchanged tiles, so nearby
 years can look identical at low zoom — zoom in for the latest detail a release
 actually has. Compare payload datasets (`/api/compare`) carry this same
 `imagery` descriptor per selection.
+
+**Hotspot names on Compare include their year.** Map marker tooltips and popup
+titles, match-table year cells, per-year leaderboards and the
+top-repeating-hotspot note render each year-specific name as `Name (label)`
+(e.g. `Chandina Bus Stand (2018)` and `Fatehpur, Mohipal (2020 (3))`), while the
+recurring group row keeps its shared Stretch label. The stat note compresses
+repeated calendar years, for example `Basantapur Bridge, Batisa Union (2016,
+2018–2020, 2024, 2026)`. The API payload still carries the raw `main_place` /
+`name` strings; the suffix is composed for display by
+`N1Research.hotspotLabel`.
 
 Matching is a comparison aid, not a statistical identity test. If uploaded
 datasets overlap (for example a 2015–2016 file plus separate 2015 and 2016
@@ -574,6 +592,13 @@ snapshot, and a missing snapshot file falls back explicitly to 2026 with a
 reason; matched-pair statistics and control data stay on the fixed 2026
 OSM/control snapshot.
 
+**Hotspot names carry their year on F2.** Map tooltips, the pair list, the
+detail drawer title/place and the pairs table show `Name (label)` in a year
+view, using that year's `main_place` when it differs from the canonical site
+name, and `Name (latest YYYY)` in the all-built-years view (latest year from
+`years_seen`, e.g. `Rayerbagh (latest 2023)`). Controls keep their fixed
+snapshot names.
+
 **Base imagery follows the map year on every research map (F2/F3/F4).** Every
 built year 2015–2026 uses the dated Esri World Imagery Wayback tile URL recorded
 in its own `build.json` `imagery` block, so the satellite base changes when you
@@ -653,7 +678,13 @@ filter: every built year 2015–2026 uses that year’s dated Esri Wayback tiles
 (2015 release `28163` … 2026 release `12718`), while a focus year with no built
 dataset (synthetic gap case) would use current Esri imagery with an explicit
 no-dataset note; tracked sites and radius circles remain at the latest available
-year. **“Disappeared” only means the site is not in the latest exported top
+year. **Hotspot names carry their year on F3:** the focus-year ranking and all
+12 yearly ranking lists show each hotspot's year-specific `main_place` with
+that year, e.g. `Chauddagram Bazar Bus Stand, Chauddagram, Cumilla (2019)`
+(with the canonical site name in a smaller sub-line when it differs), while
+all-years views (matrix, status list, map tooltip, profile drawer) show
+`Site (latest YYYY)`, e.g. `Mohipal (latest 2026)`. **“Disappeared” only means
+the site is not in the latest exported top
 list; it is not proof of safety**, and the site's real 1 km area crash counts
 stay visible.
 
@@ -947,8 +978,11 @@ hub shows the source status.
 ../n1env/bin/python3 -m unittest tests.test_research -v
 ```
 
-88 `unittest` tests cover the classifier rules and cache safety, clustering and
-stable site numbering, status rules, dated-imagery descriptors and year-specific
+92 `unittest` tests cover the classifier rules and cache safety, clustering and
+stable site numbering, status rules, year-qualified hotspot labels (helper
+behaviour in Node, Compare/F2/F3/year-page markup, streetmap generator and
+serve-time qualification/idempotence, including the duplicate `2020 (3)`
+upload), dated-imagery descriptors and year-specific
 research map payloads, the per-year OSM snapshot loader (2015–2025 annual files,
 2026 base, `current` vs `year_specific` vs explicit fallback metadata and
 F2/F3/F4 fallback payloads), duplicate-year hotspot-row dedupe

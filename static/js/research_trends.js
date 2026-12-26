@@ -20,6 +20,7 @@
   function show(node, on) { if (node) node.hidden = !on; }
   function find(list, fn) { for (var i = 0; i < (list || []).length; i += 1) if (fn(list[i])) return list[i]; return null; }
   function siteById(id) { return state.data ? find(state.data.sites, function (s) { return s.id === id; }) : null; }
+  function siteLabel(s) { return R.hotspotLatestLabel(s && s.name, s); }
   function statusInfo(p, key) {
     return find((p.options || {}).statuses, function (s) { return s.key === key; }) ||
       { key: key, label: (find((p.options || {}).statuses, function () { return false; }) || {}).label || R.titleCase(key), color: '#7c8580', definition: '' };
@@ -146,11 +147,12 @@
     }
     var body = rows.map(function (r) {
       var s = r.site_id ? siteById(r.site_id) : null;
-      var name = s ? s.name : r.name || r.main_place || '—';
+      var baseName = r.main_place || r.name || (s && s.name) || '—';
+      var name = R.hotspotLabel(baseName, fy);
       var nameHtml = s ? '<button type="button" class="link-btn site-open-btn" data-site="' + R.esc(s.id) + '">' + R.esc(name) + '</button>' : R.esc(name);
       return '<tr>' +
         '<td><span class="rank-badge">' + R.esc(r.rank) + '</span></td>' +
-        '<td>' + nameHtml + '<div class="cell-sub">' + R.esc((r.district || '') + (r.main_place && r.main_place !== name ? ' · ' + r.main_place : '')) + '</div></td>' +
+        '<td>' + nameHtml + '<div class="cell-sub">' + R.esc((r.district || '') + (r.name && r.name !== baseName ? ' · ' + r.name : '')) + '</div></td>' +
         '<td class="num" data-sort-value="' + r.crashes + '"><strong>' + R.fmtNum(r.crashes) + '</strong></td>' +
         '<td class="num">' + R.fmtNum(r.deaths) + '</td>' +
         '<td class="num">' + R.fmtNum(r.injuries) + '</td>' +
@@ -211,7 +213,7 @@
           renderer: renderer, radius: radius, color: '#ffffff', weight: 2,
           fillColor: s.status_color || '#7c8580', fillOpacity: .95
         });
-        mk.bindTooltip(R.esc(s.id + ' · ' + s.name + ' — ' + (s.status_label || s.status || '')), { direction: 'top' });
+        mk.bindTooltip(R.esc(s.id + ' · ' + siteLabel(s) + ' — ' + (s.status_label || s.status || '')), { direction: 'top' });
         mk.on('click', function () { openSite(s.id); });
         markers.addLayer(mk);
         var members = s.members || {};
@@ -294,7 +296,7 @@
     el('statusList').innerHTML = list.length ? list.map(function (s) {
       return '<li><button type="button" class="site-item" data-site="' + R.esc(s.id) + '">' +
         '<span class="site-dot" style="background:' + R.esc(s.status_color || '#7c8580') + '"></span>' +
-        '<span class="site-copy"><strong>' + R.esc(s.id + ' · ' + s.name) + '</strong>' +
+        '<span class="site-copy"><strong>' + R.esc(s.id + ' · ' + siteLabel(s)) + '</strong>' +
         '<span>' + R.esc((s.district || '') + ' · ' + R.titleCase(s.section) + ' · ' + R.titleCase(s.setting) + ' proxy') + '</span>' +
         '<em>' + R.esc(s.status_label || s.status) + ' · ' + R.fmtNum(s.area_latest_crashes) + ' crashes within 1 km in ' + R.esc((p.headline || {}).latest_year || '—') + '</em></span>' +
         '<span class="pair-arrow" aria-hidden="true">→</span></button></li>';
@@ -441,7 +443,7 @@
       }).join('');
       return '<tr>' +
         '<th scope="row" class="mx-site-col"><button type="button" class="link-btn site-open-btn mx-site-btn" data-site="' + R.esc(s.id) + '">' + R.esc(s.id) + '</button>' +
-        '<span class="mx-site-name">' + R.esc(s.name) + '</span><div class="cell-sub">' + R.esc(s.district + ' · ' + R.titleCase(s.section)) + '</div></th>' +
+        '<span class="mx-site-name">' + R.esc(siteLabel(s)) + '</span><div class="cell-sub">' + R.esc(s.district + ' · ' + R.titleCase(s.section)) + '</div></th>' +
         '<td class="mx-status-col">' + R.statusBadge(s) + '</td>' + cells + '</tr>';
     }).join('') + '</tbody>';
     wrap.innerHTML = '<table class="data-table research-table matrix-table" id="matrixTable">' + head + body + '</table>';
@@ -466,7 +468,8 @@
       }
       var items = (r.hotspots || []).map(function (h) {
         var site = h.site_id ? siteById(h.site_id) : null;
-        var nm = site ? '<button type="button" class="link-btn site-open-btn" data-site="' + R.esc(site.id) + '">' + R.esc(h.name || h.main_place) + '</button>' : R.esc(h.name || h.main_place || '—');
+        var label = R.hotspotLabel(h.main_place || h.name || '—', r.year);
+        var nm = site ? '<button type="button" class="link-btn site-open-btn" data-site="' + R.esc(site.id) + '">' + R.esc(label) + '</button>' : R.esc(label);
         return '<li><span class="yr-rank">#' + R.esc(h.rank) + '</span><span class="yr-name">' + nm +
           '<small>' + R.esc((h.district || '') + ' · ' + R.fmtNum(h.crashes) + ' crashes · ' + R.fmtNum(h.deaths) + ' deaths') + '</small></span>' +
           '<span class="yr-crash">' + R.fmtNum(h.crashes) + '</span></li>';
@@ -507,6 +510,7 @@
       return '<span class="infra-chip"><i class="cat-dot" style="background:' + R.esc(c.color) + '"></i>' + R.esc(c.label) + ' <b>' + R.fmtNum(cats[c.key]) + '</b></span>';
     }).join('') || '<span class="muted small">No area crashes recorded.</span>';
 
+    var latestYear = R.latestSeenYear(s);
     // yearly table
     var ybody = (s.yearly || []).map(function (r) {
       if (!r.available) return '<tr class="row-missing"><td>' + r.year + '</td><td colspan="6" class="muted">No built dataset</td></tr>';
@@ -525,7 +529,7 @@
       R.popupRow('Coordinates', R.esc(Number(s.lat).toFixed(5) + ', ' + Number(s.lon).toFixed(5))) +
       R.popupRow('Years seen as hotspot', R.esc((s.years_seen || []).join(', ') || '—') + ' (' + R.fmtNum(s.years_seen_count) + ')') +
       R.popupRow('Peak hotspot', s.peak_hotspot_crashes ? R.fmtNum(s.peak_hotspot_crashes) + ' crashes in ' + R.esc(s.peak_hotspot_year) : '—') +
-      R.popupRow('Latest hotspot', s.latest_hotspot_crashes ? R.fmtNum(s.latest_hotspot_crashes) + ' crashes at #' + R.esc(s.latest_hotspot_rank) : 'Not in latest top list') +
+      R.popupRow('Latest hotspot' + (latestYear ? ' (' + latestYear + ')' : ''), s.latest_hotspot_crashes ? R.fmtNum(s.latest_hotspot_crashes) + ' crashes at #' + R.esc(s.latest_hotspot_rank) : 'Not in latest top list') +
       R.popupRow('All hotspot-ranked crashes', R.fmtNum(s.all_hotspot_crashes) + ' crashes · ' + R.fmtNum(s.all_hotspot_deaths) + ' deaths · ' + R.fmtNum(s.all_hotspot_injuries) + ' injuries') +
       R.popupRow('Area totals (all years, 1 km)', R.fmtNum((prof.area_totals || {}).crashes) + ' crashes · ' + R.fmtNum((prof.area_totals || {}).deaths) + ' deaths · ' + R.fmtNum((prof.area_totals || {}).injuries) + ' injuries') +
       R.popupRow('Area peak', (s.area_peak_year ? R.fmtNum(s.area_peak_crashes) + ' crashes in ' + R.esc(s.area_peak_year) : '—')) +
@@ -554,7 +558,7 @@
 
     R.openDrawer({
       kicker: 'Site profile · ' + (s.status_label || s.status),
-      title: s.id + ' · ' + s.name,
+      title: s.id + ' · ' + siteLabel(s),
       subtitle: s.district + ' · ' + R.titleCase(s.section) + ' · ' + R.titleCase(s.setting),
       html: html,
       onOpen: function () {

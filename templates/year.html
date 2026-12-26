@@ -126,7 +126,7 @@
         <li>
           <span class="rank-badge">{{ h.rank }}</span>
           <div class="hotspot-copy">
-            <strong>{{ h.main_place }}</strong>
+            <strong>{{ h.main_place }} ({{ ds.label }})</strong>
             <span>{{ h.district }}{% if h.police_station and h.police_station != 'Unknown' %} · {{ h.police_station }}{% endif %}</span>
             <em>{{ h.crashes }} crashes · {{ h.deaths }} deaths · {{ h.injuries }} injured</em>
           </div>
@@ -232,16 +232,16 @@
         </div>
         {% endif %}
         {% if z %}
-        <img data-media-photo src="{{ url_for('serve_output', dataset_id=ds.id, filename=z.web) }}" alt="Close-up satellite map of hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy">
+        <img data-media-photo src="{{ url_for('serve_output', dataset_id=ds.id, filename=z.web) }}" alt="Close-up satellite map of hotspot {{ h.rank }}, {{ h.main_place }} ({{ ds.label }})" loading="lazy">
         {% endif %}
         {% if lc and lc.overlay_web %}
-        <img data-media-seg src="{{ url_for('serve_output', dataset_id=ds.id, filename=lc.overlay_web) }}" alt="Satellite land-cover segmentation overlay for hotspot {{ h.rank }}, {{ h.main_place }}" loading="lazy" hidden>
+        <img data-media-seg src="{{ url_for('serve_output', dataset_id=ds.id, filename=lc.overlay_web) }}" alt="Satellite land-cover segmentation overlay for hotspot {{ h.rank }}, {{ h.main_place }} ({{ ds.label }})" loading="lazy" hidden>
         {% endif %}
         <span class="rank-badge rank-badge-lg">{{ h.rank }}</span>
       </div>
       <div class="hotspot-card-body">
         <div class="hotspot-card-title">
-          <h3>{{ h.main_place }}</h3>
+          <h3>{{ h.main_place }} ({{ ds.label }})</h3>
           <span class="severity-chip">score {{ h.severity }}</span>
         </div>
         <p class="hotspot-loc">{{ h.district }}{% if h.police_station and h.police_station != 'Unknown' %} · {{ h.police_station }}{% endif %}</p>
@@ -266,7 +266,7 @@
             <span class="landcover-resolution">{{ '%.1f'|format(lc.m_per_px) }} m/px · {{ (seg.model or '').split('/')[-1] if seg and seg.model else 'OpenEarthMap model' }}</span>
           </div>
           {% if imagery %}<p class="landcover-imagery">{{ imagery.label }}</p>{% endif %}
-          <div class="landcover-bar" role="img" aria-label="Land-cover composition around {{ h.main_place }}">
+          <div class="landcover-bar" role="img" aria-label="Land-cover composition around {{ h.main_place }} ({{ ds.label }})">
             {% for share in lc.shares %}{% if share.pct > 0 %}<i style="width:{{ share.pct }}%;background:{{ share.color }}" title="{{ share.label }}: {{ '%.1f'|format(share.pct) }}%"></i>{% endif %}{% endfor %}
           </div>
           <div class="landcover-legend">
@@ -330,7 +330,7 @@
       <select id="hotspotFilter" aria-label="Filter by hotspot">
         <option value="">All crashes</option>
         {% for h in b.hotspots %}
-        <option value="{{ h.rank }}">Hotspot #{{ h.rank }} — {{ h.main_place|truncate(28, true) }}</option>
+        <option value="{{ h.rank }}">Hotspot #{{ h.rank }} — {{ h.main_place|truncate(24, true) }} ({{ ds.label }})</option>
         {% endfor %}
         <option value="unranked">Not in the top hotspots</option>
       </select>
@@ -487,13 +487,13 @@
         {% set zlc = zh.get('landcover') if zh else none %}
         <li>
           <span class="file-ico">PNG</span>
-          <div><strong>Hotspot #{{ z.rank }} close-up</strong><span>Satellite detail around the ranked hotspot</span></div>
+          <div><strong>Hotspot #{{ z.rank }} close-up{% if zh %} — {{ zh.main_place }} ({{ ds.label }}){% endif %}</strong><span>Satellite detail around the ranked hotspot</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=z.png) }}" download>Download</a>
         </li>
         {% if zlc %}
         <li>
           <span class="file-ico">PNG</span>
-          <div><strong>Hotspot #{{ z.rank }} land-cover overlay</strong><span>Land cover inside the hotspot circle, with the rest of the crop dimmed</span></div>
+          <div><strong>Hotspot #{{ z.rank }} land-cover overlay{% if zh %} — {{ zh.main_place }} ({{ ds.label }}){% endif %}</strong><span>Land cover inside the hotspot circle, with the rest of the crop dimmed</span></div>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('serve_output', dataset_id=ds.id, filename=zlc.overlay_png) }}" download>Download</a>
         </li>
         {% endif %}

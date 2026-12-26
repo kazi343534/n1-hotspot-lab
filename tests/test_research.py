@@ -12,10 +12,13 @@ control matching) always run.
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import math
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -3421,6 +3424,190 @@ class FlaskResearchApiTests(unittest.TestCase):
             js = self.client.get("/" + path).get_data(as_text=True)
             for marker in ("pendingRefit", "ZOOM_VIEW_HINT"):
                 self.assertIn(marker, js, path)
+
+    def test_year_qualified_hotspot_label_source_markers(self):
+        common = self.client.get("/static/js/research_common.js").get_data(as_text=True)
+        for marker in ("function hotspotLabel", "function latestSeenYear",
+                       "function hotspotLatestLabel", "hotspotLabel: hotspotLabel",
+                       "latestSeenYear: latestSeenYear",
+                       "hotspotLatestLabel: hotspotLatestLabel"):
+            self.assertIn(marker, common)
+        compare = self.client.get("/static/js/compare.js").get_data(as_text=True)
+        for marker in (
+            "R.hotspotLabel(topRepeat.name, compactYearLabels(labels))",
+            "function compactYearLabels",
+            "title: R.hotspotLabel(h.main_place, ds.label) + ' · #' + h.rank",
+            "N.escapeHtml(R.hotspotLabel(h.main_place, ds.label))",
+            "var cellName = R.hotspotLabel(m.main_place || g.name, ds.label);",
+            'class="yc-name"',
+            "var label = R.hotspotLabel(h.main_place, ds.label);",
+        ):
+            self.assertIn(marker, compare)
+        f2 = self.client.get("/static/js/research_compare.js").get_data(as_text=True)
+        for marker in (
+            "R.latestSeenYear(s)",
+            "R.hotspotLabel(ySide.main_place || ySide.name || s.name, key || ySide.year)",
+            "R.hotspotLatestLabel(s.name, s)",
+            "R.hotspotLabel((yHot && (yHot.main_place || yHot.name)) || h.name || h.site_id, key)",
+            "R.hotspotLatestLabel(h.name || h.site_id, h)",
+            "R.hotspotLabel(hy.main_place || hy.name || hs.name, view.year)",
+            "R.hotspotLatestLabel(hs.name, hs)",
+            "R.hotspotLabel(h.main_place || h.name || '', pairYearKey)",
+            "R.hotspotLatestLabel(h.name || '', pairById[h.pair_id] && pairById[h.pair_id].hotspot)",
+            "R.hotspotLatestLabel(h.name, h)",
+            "'Latest hotspot' + (latestYear ? ' (' + latestYear + ')' : '')",
+        ):
+            self.assertIn(marker, f2)
+        f3 = self.client.get("/static/js/research_trends.js").get_data(as_text=True)
+        for marker in (
+            "function siteLabel(s) { return R.hotspotLatestLabel(s && s.name, s); }",
+            "R.hotspotLabel(baseName, fy)",
+            "R.hotspotLabel(h.main_place || h.name || '—', r.year)",
+            "R.esc(s.id + ' · ' + siteLabel(s))",
+            "R.esc(siteLabel(s))",
+            "title: s.id + ' · ' + siteLabel(s)",
+            "'Latest hotspot' + (latestYear ? ' (' + latestYear + ')' : '')",
+            "R.latestSeenYear(s)",
+        ):
+            self.assertIn(marker, f3)
+        css = self.client.get("/static/css/style.css").get_data(as_text=True)
+        self.assertIn(".year-cell .yc-name", css)
+        self.assertIn("min-width: 128px", css)
+        self.assertIn(".hotspot-copy strong { font-size: 12.5px; font-weight: 600; line-height: 1.3; "
+                      "white-space: normal; overflow-wrap: anywhere; }", css)
+        compare_html = self.client.get("/compare").get_data(as_text=True)
+        for marker in ("Chandina Bus Stand (2018)",
+                       "every year-specific hotspot name on the map, table and leaderboards"):
+            self.assertIn(marker, compare_html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_year_qualified_hotspot_label_helpers_in_node(self):
+        script = r"""
+global.window = {};
+window.N1 = {
+  escapeHtml: function (s) { return String(s == null ? '' : s); },
+  request: function () {}, fmtDate: function () {}, colors: {},
+  chartAvailable: function () { return false; }
+};
+require(process.env.RC_PATH);
+var R = window.N1Research;
+console.log(JSON.stringify({
+  plain: R.hotspotLabel('Chandina Bus Stand', 2018),
+  dup: R.hotspotLabel('Fatehpur, Mohipal', '2020 (3)'),
+  already: R.hotspotLabel('Chandina Bus Stand (2018)', 2018),
+  alreadyLatest: R.hotspotLabel('A (latest 2018)', 2018, {latest: true}),
+  latest: R.hotspotLatestLabel('Rayerbagh', {years_seen: [2017, 2020, 2021, 2022, 2023]}),
+  latestFromLast: R.hotspotLatestLabel('X', {last_year: 2024}),
+  latestFromLatestYear: R.hotspotLatestLabel('Y', {latest_year: 2025}),
+  noYear: R.hotspotLabel('Solo', null),
+  emptyName: R.hotspotLabel('', 2018),
+  seen: R.latestSeenYear({years_seen: [2015, 2026, '2020']}),
+  none: R.latestSeenYear({}),
+  compact: R.builtYearsLabel([2016, 2018, 2019, 2020, 2024, 2026])
+}));
+"""
+        env = dict(os.environ, RC_PATH=str(ROOT / "static/js/research_common.js"))
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                              timeout=30, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(out, {
+            "plain": "Chandina Bus Stand (2018)",
+            "dup": "Fatehpur, Mohipal (2020 (3))",
+            "already": "Chandina Bus Stand (2018)",
+            "alreadyLatest": "A (latest 2018)",
+            "latest": "Rayerbagh (latest 2023)",
+            "latestFromLast": "X (latest 2024)",
+            "latestFromLatestYear": "Y (latest 2025)",
+            "noYear": "Solo",
+            "emptyName": "",
+            "seen": 2026,
+            "none": None,
+            "compact": "2016, 2018–2020, 2024, 2026",
+        })
+
+    def test_streetmap_year_label_helpers_and_idempotence(self):
+        import hotspot_engine as HE
+        self.assertIn("year_label", inspect.signature(HE.build_hotspots).parameters)
+        self.assertEqual(HE.hotspot_year_qualified_name("Chandina Bus Stand", "2018"),
+                         "Chandina Bus Stand (2018)")
+        self.assertEqual(HE.hotspot_year_qualified_name("Chandina Bus Stand (2018)", "2018"),
+                         "Chandina Bus Stand (2018)")
+        self.assertEqual(HE.hotspot_year_qualified_name("Fatehpur, Mohipal", "2020 (3)"),
+                         "Fatehpur, Mohipal (2020 (3))")
+        self.assertEqual(HE.hotspot_year_qualified_name("A (2020 (3))", "2020 (3)"),
+                         "A (2020 (3))")
+        self.assertEqual(HE.hotspot_year_qualified_name("", "2018"), "")
+        self.assertEqual(HE.hotspot_year_qualified_name("Name", ""), "Name")
+        hs = [{"rank": 2, "title": "Chandina Bus Stand",
+               "info": "<b>#2 Chandina Bus Stand</b><br>Cumilla"}]
+        qualified = HE.qualify_streetmap_hotspots(hs, "2018")
+        self.assertEqual(qualified[0]["title"], "Chandina Bus Stand (2018)")
+        self.assertEqual(qualified[0]["info"], "<b>#2 Chandina Bus Stand (2018)</b><br>Cumilla")
+        self.assertEqual(hs[0]["title"], "Chandina Bus Stand")  # input left untouched
+        text = "var H=" + json.dumps(hs) + ", P=[], IM={};"
+        out = HE.qualify_streetmap_html(text, "2018")
+        self.assertIn("Chandina Bus Stand (2018)", out)
+        self.assertEqual(HE.qualify_streetmap_html(out, "2018"), out)  # idempotent
+        self.assertEqual(HE.qualify_streetmap_html("no hotspot payload", "2018"),
+                         "no hotspot payload")
+        built = HE.build_streetmap_html(
+            hs, [{"lat": 23.5, "lon": 90.5, "ok": True, "info": "p"}], None,
+            year_label="2018")
+        payload = built[built.index("var H=") + len("var H="):]
+        entries, _ = json.JSONDecoder().raw_decode(payload)
+        self.assertEqual(entries[0]["title"], "Chandina Bus Stand (2018)")
+        self.assertIn("Chandina Bus Stand (2018)</b>", entries[0]["info"])
+        self.assertNotIn("(2018) (2018)", built)
+        again = HE.build_streetmap_html(entries, [], None, year_label="2018")
+        self.assertNotIn("(2018) (2018)", again)
+
+    def test_served_year_pages_and_streetmaps_qualify_hotspot_names(self):
+        listing = self.client.get("/api/datasets").get_json().get("datasets", [])
+        ready = [d for d in listing if d.get("status") == "ready"]
+        if not ready:
+            self.skipTest("No built datasets in data/.")
+        seen_duplicate = False
+        for d in ready:
+            did, label = d["id"], str(d["label"])
+            with self.subTest(dataset=did, label=label):
+                detail = self.client.get(f"/api/datasets/{did}").get_json()
+                hs = (detail.get("build") or {}).get("hotspots") or []
+                self.assertTrue(hs)
+                page_resp = self.client.get(f"/year/{did}")
+                self.assertEqual(page_resp.status_code, 200)
+                page = page_resp.get_data(as_text=True)
+                for h in hs:
+                    qualified = f"{h['main_place']} ({label})"
+                    self.assertIn("<strong>" + qualified + "</strong>", page)
+                    self.assertIn("<h3>" + qualified + "</h3>", page)
+                    self.assertIn(f'alt="Close-up satellite map of hotspot {h["rank"]}, {qualified}"', page)
+                    self.assertRegex(
+                        page,
+                        rf'<option value="{h["rank"]}">Hotspot #{h["rank"]} — [^<]*{re.escape("(" + label + ")")}</option>')
+                self.assertIn(f"({label})</strong><span>", page)  # download list heading
+                self.assertIn(f"({label})", self.client.get(f"/year/{did}").get_data(as_text=True))
+                sm = self.client.get(f"/files/{did}/n1_hotspot_streetmap.html")
+                self.assertEqual(sm.status_code, 200)
+                self.assertEqual(sm.headers.get("Cache-Control"), "no-cache")
+                html = sm.get_data(as_text=True)
+                self.assertIn('id="imgBadge"', html)
+                self.assertIn("var sat=L.tileLayer(IM.tile_url", html)
+                payload = html[html.index("var H=") + len("var H="):]
+                entries, _ = json.JSONDecoder().raw_decode(payload)
+                self.assertEqual(len(entries), len(hs))
+                for entry in entries:
+                    self.assertTrue(entry["title"].endswith(f" ({label})"), entry["title"])
+                    self.assertNotIn(f" ({label}) ({label})", entry["title"])
+                    self.assertIn(f"({label})</b>", entry["info"], entry["info"][:80])
+                    self.assertNotIn(f" ({label}) ({label})", entry["info"])
+                if did == "2020-3-f57b26":
+                    seen_duplicate = True
+                    self.assertEqual(label, "2020 (3)")
+                    self.assertIn("Fatehpur, Mohipal (2020 (3))", html)
+                    self.assertIn("Fatehpur, Mohipal (2020 (3))", page)
+        if any(x["id"] == "2020-3-f57b26" for x in ready):
+            self.assertTrue(seen_duplicate)
 
     def test_existing_pages_and_routes_still_work(self):
         for url in ("/", "/compare", "/upload", "/health", "/api/datasets", "/api/compare",

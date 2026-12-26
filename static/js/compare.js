@@ -151,12 +151,34 @@
     var topRepeat = data.groups.filter(function (g) { return g.years_seen >= 2; })
       .sort(function (a, b) { return b.total_severity - a.total_severity; })[0];
 
+    var repeatNote = 'no repeating hotspot';
+    if (topRepeat) {
+      var labels = data.datasets.filter(function (ds) {
+        return !!topRepeat.members[ds.id];
+      }).map(function (ds) { return String(ds.label); });
+      repeatNote = R.hotspotLabel(topRepeat.name, compactYearLabels(labels));
+    }
+
     setCell(cells[0], data.datasets.length, 'ready builds');
     setCell(cells[1], data.recurring, 'seen in 2+ years');
     setCell(cells[2], crashes, 'after dedupe, summed');
     setCell(cells[3], deaths, 'summed across the selection');
-    setCell(cells[4], topRepeat ? topRepeat.total_severity : '—',
-      topRepeat ? topRepeat.name : 'no repeating hotspot');
+    setCell(cells[4], topRepeat ? topRepeat.total_severity : '—', repeatNote);
+  }
+
+  /* Calendar years seen by a recurring group, compressed as "2018–2020"
+     when every label starts with a year; unusual labels are listed as-is. */
+  function compactYearLabels(labels) {
+    if (!labels || !labels.length) return '';
+    var nums = [];
+    var allNumeric = true;
+    labels.forEach(function (label) {
+      var m = String(label).match(/^(\d{4})(?:\D|$)/);
+      if (!m) { allNumeric = false; return; }
+      var n = Number(m[1]);
+      if (nums.indexOf(n) < 0) nums.push(n);
+    });
+    return allNumeric ? R.builtYearsLabel(nums) : labels.join(', ');
   }
 
   function setCell(cell, value, note) {
@@ -351,7 +373,7 @@
         var html = '<div class="cmp-marker' + (h.rank > 9 ? ' is-small' : '') + '" style="background:' + color + '">' + h.rank + '</div>';
         L.marker([h.lat, h.lon], {
           icon: L.divIcon({ className: '', html: html, iconSize: [24, 24], iconAnchor: [12, 12] }),
-          title: ds.label + ' #' + h.rank + ' · ' + h.main_place
+          title: R.hotspotLabel(h.main_place, ds.label) + ' · #' + h.rank
         }).bindPopup(popupHtml(ds, h)).addTo(group);
         bounds.push([h.lat, h.lon]);
       });
@@ -382,7 +404,7 @@
   function popupHtml(ds, h) {
     var night = (h.night_share === null || h.night_share === undefined) ? 'unknown' : Math.round(h.night_share * 100) + '%';
     return '<div style="min-width:190px">' +
-      '<strong style="font-size:12px">' + N.escapeHtml(h.main_place) + '</strong><br>' +
+      '<strong style="font-size:12px">' + N.escapeHtml(R.hotspotLabel(h.main_place, ds.label)) + '</strong><br>' +
       '<span style="color:#6f7a74">' + N.escapeHtml(ds.label) + ' · hotspot #' + h.rank + '</span><br>' +
       N.num(h.crashes) + ' crashes · ' + N.num(h.deaths) + ' deaths · ' + N.num(h.injuries) + ' injured<br>' +
       'Severity ' + N.num(h.severity) + ' · night ' + night + '<br>' +
@@ -447,7 +469,9 @@
       var cells = data.datasets.map(function (ds) {
         var m = g.members[ds.id];
         if (!m) return '<td class="muted">—</td>';
+        var cellName = R.hotspotLabel(m.main_place || g.name, ds.label);
         return '<td><div class="year-cell">' +
+          '<span class="yc-name" title="' + N.escapeHtml(cellName) + '">' + N.escapeHtml(cellName) + '</span>' +
           '<span class="yc-top"><span class="yc-rank">#' + m.rank + '</span><span>' + N.num(m.crashes) + ' cr</span></span>' +
           '<span class="yc-meta">' + N.num(m.deaths) + ' dead · sev ' + N.num(m.severity) + '</span>' +
           '</div></td>';
@@ -474,7 +498,8 @@
         '<span>' + N.num(ds.metrics.crashes) + ' crashes</span></h3>' +
         (rows.length
           ? '<ol class="year-rank-list">' + rows.map(function (h) {
-              return '<li><span class="n">#' + h.rank + '</span><span class="p" title="' + N.escapeHtml(h.main_place) + '">' + N.escapeHtml(h.main_place) + '</span><span class="s">' + N.num(h.deaths) + ' dead</span></li>';
+              var label = R.hotspotLabel(h.main_place, ds.label);
+              return '<li><span class="n">#' + h.rank + '</span><span class="p" title="' + N.escapeHtml(label) + '">' + N.escapeHtml(label) + '</span><span class="s">' + N.num(h.deaths) + ' dead</span></li>';
             }).join('') + '</ol>'
           : '<p class="muted" style="font-size:11px;margin-top:10px">No ranked hotspots.</p>') +
         '</article>';

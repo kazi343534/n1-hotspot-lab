@@ -645,9 +645,93 @@ def streetmap_imagery(imagery: dict | None) -> dict:
     }
 
 
-def build_streetmap_html(hs: list[dict], pts: list[dict], imagery: dict | None = None) -> str:
+def hotspot_year_qualified_name(name, year_label) -> str:
+    """Return ``Name (Year)`` unless the name already carries that suffix.
+
+    Used for visible hotspot labels in the standalone street map and on the
+    per-year page so the same place in different years is unambiguous.
+    """
+    clean = str(name or "").strip()
+    label = str(year_label or "").strip()
+    if not clean or not label:
+        return clean
+    suffix = f" ({label})"
+    return clean if clean.endswith(suffix) else clean + suffix
+
+
+def qualify_streetmap_hotspots(hs: list, year_label) -> list:
+    """Return copies of streetmap ``H`` entries with year-qualified names.
+
+    Both the hover tooltip (``title``) and the first popup heading in ``info``
+    receive ``(year_label)`` so the year travels with the hotspot name.
+    Entries that already end with the label are left untouched.
+    """
+    label = str(year_label or "").strip()
+    if not label or not isinstance(hs, list):
+        return hs
+    safe_label = _html.escape(label)
+    out = []
+    for item in hs:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        entry = dict(item)
+        title = str(entry.get("title") or "").strip()
+        if title:
+            qualified = hotspot_year_qualified_name(title, safe_label)
+            if qualified != title:
+                entry["title"] = qualified
+                info = str(entry.get("info") or "")
+                rank = entry.get("rank")
+                old_head = f"<b>#{rank} {title}</b>" if rank not in (None, "") else None
+                if old_head and old_head in info:
+                    new_head = f"<b>#{rank} {qualified}</b>"
+                    entry["info"] = info.replace(old_head, new_head, 1)
+                elif info:
+                    entry["info"] = re.sub(
+                        r"<b>(.*?)</b>",
+                        lambda m: "<b>" + hotspot_year_qualified_name(m.group(1), safe_label) + "</b>",
+                        info,
+                        count=1,
+                    )
+        out.append(entry)
+    return out
+
+
+def qualify_streetmap_html(html_text: str, year_label) -> str:
+    """Return standalone streetmap HTML with year-qualified hotspot names.
+
+    Operates on the generated HTML text without editing the file on disk, so
+    existing datasets served by the Flask app show the same year-qualified
+    labels as newly built ones. Malformed or unrelated HTML is unchanged.
+    """
+    label = str(year_label or "").strip()
+    if not label or not isinstance(html_text, str):
+        return html_text
+    marker = "var H="
+    pos = html_text.find(marker)
+    if pos < 0:
+        return html_text
+    start = pos + len(marker)
+    try:
+        hs, end = _json.JSONDecoder().raw_decode(html_text, start)
+    except (TypeError, ValueError):
+        return html_text
+    if not isinstance(hs, list):
+        return html_text
+    updated = qualify_streetmap_hotspots(hs, label)
+    if updated == hs:
+        return html_text
+    hs_json = _json.dumps(updated).replace("</", "<\\/")
+    return html_text[:start] + hs_json + html_text[end:]
+
+
+def build_streetmap_html(hs: list[dict], pts: list[dict], imagery: dict | None = None,
+                         year_label: str | None = None) -> str:
     """Return the standalone Leaflet map HTML using the build's dated imagery."""
     im = streetmap_imagery(imagery)
+    if year_label:
+        hs = qualify_streetmap_hotspots(hs, year_label)
     hs_json = _json.dumps(hs).replace("</", "<\\/")
     pts_json = _json.dumps(pts).replace("</", "<\\/")
     im_json = _json.dumps(im).replace("</", "<\\/")
@@ -725,6 +809,7 @@ def build_hotspots(
     cache_dir: str | None = None,
     road_cache_path: str | None = None,
     progress=None,
+    year_label: str | None = None,
 ) -> dict:
     """Run the full hotspot agent and return a JSON-friendly result summary."""
     started = time.time()
@@ -1090,7 +1175,7 @@ def build_hotspots(
             info=_html.escape(f"{r.village_area} | {r.deaths} dead, {r.injuries} injured | {r.accident_date}{hr}"),
         ))
 
-    page = build_streetmap_html(hs, pts, imagery)
+    page = build_streetmap_html(hs, pts, imagery, year_label=year_label)
     with open(here("n1_hotspot_streetmap.html"), "w", encoding="utf-8") as f:
         f.write(page)
 

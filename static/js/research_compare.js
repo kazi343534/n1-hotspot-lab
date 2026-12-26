@@ -218,6 +218,13 @@
     function side(s, isHotspot, ySide) {
       var rg = s.road_geometry || {};
       var sd = s.setting_detail || {};
+      var latestYear = R.latestSeenYear(s);
+      var placeName = s.name || '—';
+      if (isHotspot) {
+        placeName = ySide
+          ? R.hotspotLabel(ySide.main_place || ySide.name || s.name, key || ySide.year)
+          : R.hotspotLatestLabel(s.name, s);
+      }
       var facts;
       if (isHotspot) {
         if (ySide) {
@@ -229,7 +236,7 @@
             R.popupRow('Peak hotspot (all years)', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—');
         } else {
           facts = R.popupRow('Status', R.esc(s.status_label || s.status || '—')) +
-            R.popupRow('Latest hotspot', s.latest_rank ? '#' + s.latest_rank + ' · ' + R.fmtNum(s.latest_crashes) + ' crashes' : 'Not ranked') +
+            R.popupRow('Latest hotspot' + (latestYear ? ' (' + latestYear + ')' : ''), s.latest_rank ? '#' + s.latest_rank + ' · ' + R.fmtNum(s.latest_crashes) + ' crashes' : 'Not ranked') +
             R.popupRow('Peak hotspot', s.peak_crashes ? R.fmtNum(s.peak_crashes) + ' crashes · seen ' + (s.years_seen || []).join(', ') : '—') +
             R.popupRow('Circle radius', s.radius_m ? R.fmtM(s.radius_m) : '—');
         }
@@ -250,7 +257,7 @@
       var yearClass = (ySide && !isHotspot) ? ' is-control-latest' : '';
       return '<div class="drawer-side' + yearClass + '">' +
         '<h4><span class="site-dot ' + (isHotspot ? 'is-hot' : 'is-ctl') + '"></span>' + (isHotspot ? 'Hotspot site' : 'Matched control') + ' ' + R.esc(s.site_id) + '</h4>' +
-        '<p class="drawer-place">' + R.esc(s.name || '—') + '</p>' +
+        '<p class="drawer-place">' + R.esc(placeName) + '</p>' +
         '<dl class="fact-list">' +
         facts +
         R.popupRow('District · section · setting', R.esc((pair.district || s.district || '—') + ' · ' + R.titleCase(pair.section || s.section) + ' · ' + R.titleCase(pair.setting || s.setting))) +
@@ -282,9 +289,12 @@
       R.popupRow('Stratum', R.esc(pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting))) +
       '</div>' +
       '<div class="pair-drawer-grid">' + side(h, true, yHot) + side(c, false, yCtl) + '</div>';
+    var hotTitle = key
+      ? R.hotspotLabel((yHot && (yHot.main_place || yHot.name)) || h.name || h.site_id, key)
+      : R.hotspotLatestLabel(h.name || h.site_id, h);
     R.openDrawer({
       kicker: 'Matched pair ' + pair.pair_id + (key ? ' · ' + key + (unavailableYear ? ' (no built dataset)' : ' map year') : ''),
-      title: (h.name || h.site_id) + ' vs ' + (c.name || c.site_id),
+      title: hotTitle + ' vs ' + (c.name || c.site_id),
       subtitle: pair.district + ' · ' + R.titleCase(pair.section) + ' · ' + R.titleCase(pair.setting),
       html: body
     });
@@ -488,13 +498,17 @@
     list.innerHTML = pairs.length ? pairs.map(function (pr) {
       var hs = pr.hotspot, ct = pr.control;
       var extra = '';
+      var hy = null;
       if (!isAll) {
-        var hy = find(view.hotspots || [], function (h) { return h.pair_id === pr.pair_id; });
+        hy = find(view.hotspots || [], function (h) { return h.pair_id === pr.pair_id; });
         if (hy) extra = ' · #' + R.esc(hy.rank) + ' · ' + R.fmtNum(hy.crashes) + ' crashes';
       }
+      var hotName = hy
+        ? R.hotspotLabel(hy.main_place || hy.name || hs.name, view.year)
+        : R.hotspotLatestLabel(hs.name, hs);
       return '<li><button type="button" class="pair-item" data-pair="' + R.esc(pr.pair_id) + '" data-year="' + R.esc(yearAttr) + '">' +
         '<span class="pair-badge">' + R.esc(pr.pair_id) + '</span>' +
-        '<span class="pair-copy"><strong>' + R.esc(hs.site_id + ' ' + (hs.name || '')) + '</strong>' +
+        '<span class="pair-copy"><strong>' + R.esc(hs.site_id + ' ' + hotName) + '</strong>' +
         '<span>vs ' + R.esc(ct.site_id + ' ' + (ct.name || '')) + '</span>' +
         '<em>' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + ' · ' + R.fmtKm(pr.separation_km, 2) + ' apart' + extra + '</em></span>' +
         '<span class="pair-arrow" aria-hidden="true">→</span></button></li>';
@@ -523,6 +537,8 @@
     var ctls = L.layerGroup();
     var links = L.layerGroup();
     var crashes = L.layerGroup();
+    var pairById = {};
+    (p.pairs || []).forEach(function (pr) { pairById[pr.pair_id] = pr; });
 
     (view.links || []).forEach(function (lk) {
       var line = L.polyline([[lk.h_lat, lk.h_lon], [lk.c_lat, lk.c_lon]], {
@@ -543,7 +559,10 @@
       var mk = L.circleMarker([h.lat, h.lon], {
         renderer: renderer, radius: 7, color: '#ffffff', weight: 2, fillColor: '#e2542c', fillOpacity: .95
       });
-      var tip = h.site_id + ' · ' + (h.name || '');
+      var hotName = pairYearKey
+        ? R.hotspotLabel(h.main_place || h.name || '', pairYearKey)
+        : R.hotspotLatestLabel(h.name || '', pairById[h.pair_id] && pairById[h.pair_id].hotspot);
+      var tip = h.site_id + ' · ' + hotName;
       if (h.rank !== null && h.rank !== undefined) tip += ' · #' + h.rank + ' · ' + R.fmtNum(h.crashes) + ' crashes';
       mk.bindTooltip(R.esc(tip), { direction: 'top' });
       mk.on('click', function () { openPair(h.pair_id, pairYearKey); });
@@ -786,7 +805,7 @@
       }
       return '<tr class="clickable-row pair-row" data-pair="' + R.esc(pr.pair_id) + '" tabindex="0">' +
         '<td><strong>' + R.esc(pr.pair_id) + '</strong></td>' +
-        '<td><strong>' + R.esc(h.site_id + ' ' + (h.name || '')) + '</strong><div class="cell-sub">' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + '</div></td>' +
+        '<td><strong>' + R.esc(h.site_id + ' ' + R.hotspotLatestLabel(h.name, h)) + '</strong><div class="cell-sub">' + R.esc(pr.district + ' · ' + R.titleCase(pr.section) + ' · ' + R.titleCase(pr.setting)) + '</div></td>' +
         '<td><span class="site-dot is-hot"></span><strong>' + R.esc(h.site_id) + '</strong><div class="cell-sub">' + R.esc(h.status_label || h.status || '') + ' · rank ' + (h.latest_rank || '—') + '</div></td>' +
         '<td><span class="site-dot is-ctl"></span><strong>' + R.esc(c.site_id) + '</strong><div class="cell-sub">' + R.esc(c.district_source === 'nominatim' ? 'Nominatim district' : 'District estimate') + '</div></td>' +
         '<td class="num">' + R.fmtKm(pr.separation_km, 2) + '</td>' +

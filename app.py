@@ -36,7 +36,7 @@ from flask import (
 )
 
 from hotspot_engine import (
-    BuildConfig, BuildError, build_hotspots,
+    BuildConfig, BuildError, build_hotspots, qualify_streetmap_html,
     _canonical_columns, _read_csv, parse_date_series,
 )
 from github_store import GitHubStore
@@ -476,6 +476,7 @@ def build_dataset_sync(dataset_id: str, progress=None) -> dict:
             cache_dir=str(TILE_CACHE),
             road_cache_path=str(ROAD_CACHE),
             progress=progress,
+            year_label=ds.get("label"),
         )
         result["dataset_id"] = dataset_id
         result["label"] = ds["label"]
@@ -765,6 +766,16 @@ def serve_output(dataset_id: str, filename: str):
     outputs = outputs_dir(ds)
     if not outputs.exists():
         abort(404)
+    # Existing builds stored hotspot street-map titles without the dataset
+    # label; serve them year-qualified (e.g. "Chandina Bus Stand (2018)")
+    # without rewriting files on disk. New builds embed the label directly.
+    if filename == "n1_hotspot_streetmap.html":
+        path = outputs / filename
+        if path.is_file():
+            html = path.read_text(encoding="utf-8", errors="replace")
+            resp = Response(qualify_streetmap_html(html, ds.get("label") or ""), mimetype="text/html")
+            resp.headers["Cache-Control"] = "no-cache"
+            return resp
     return send_from_directory(outputs, filename, conditional=True)
 
 
