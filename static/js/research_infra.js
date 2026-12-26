@@ -118,8 +118,12 @@
       box.innerHTML = html;
       return;
     }
+    var snap = R.normalizeInfraSnapshot((p.map || {}).infra_snapshot || h.infra_snapshot);
     if (h.selected_year_missing) {
       html += R.notice('warn', '<strong>No built crash dataset covers ' + R.esc(p.filters.year) + '.</strong> The view is empty for that year — nothing is estimated. Other built years remain available.');
+    }
+    if (snap.kind === 'fallback') {
+      html += R.notice('warn', '<strong>OSM infrastructure fallback.</strong> ' + R.esc(R.infraSnapshotNote(snap)));
     }
     var s = p.selected || {};
     if (s.low_coverage) {
@@ -270,7 +274,12 @@
         tagKeys.map(function (k) { return R.esc(k + '=' + tags[k]); }).join(' · ') + '</strong></div>';
     }
     html += R.popupRow('Location', fmtLatLon(f.lat, f.lon));
-    html += '<p class="infra-popup-foot">From the dated OSM snapshot — mapped, not field-verified. Counts are physical mapped features.</p></div>';
+    var activeSnap = state.data
+      ? R.normalizeInfraSnapshot((state.data.map || {}).infra_snapshot || (state.data.headline || {}).infra_snapshot)
+      : null;
+    html += '<p class="infra-popup-foot">From the active OSM snapshot' +
+      (activeSnap && activeSnap.snapshot_label ? ' (' + R.esc(activeSnap.snapshot_label) + ')' : '') +
+      ' — mapped, not field-verified. Counts are physical mapped features.</p></div>';
     return html;
   }
 
@@ -358,6 +367,8 @@
         '<button type="button" class="infra-legend-count" data-pick="' + R.esc(key) + '" title="Highlight ' + R.esc(label.toLowerCase()) +
         ' and reload nearby crash counts">' + R.fmtNum(layerMeta.mapped_count) + '</button></div>';
     }).join('');
+    var legendSnap = R.normalizeInfraSnapshot((p.map || {}).infra_snapshot || (p.headline || {}).infra_snapshot);
+    var legendSnapKind = legendSnap.kind === 'year_specific' ? 'year-specific' : (legendSnap.kind === 'fallback' ? 'explicit fallback' : 'current');
     wrap.innerHTML = '<div class="infra-legend-head"><span class="eyebrow">Map layers &amp; legend</span>' +
       '<span class="muted small">All 12 mapped infrastructure types are drawn; the selected type is highlighted. Tick to show/hide; click a count to select; click any mapped feature for its name and OSM details.</span></div>' +
       '<div class="infra-legend-grid">' + items + '</div>' +
@@ -366,6 +377,7 @@
       '<span class="legend-item"><i class="crash-swatch is-far"></i>Crashes farther away</span>' +
       '<span class="legend-item"><span class="manual-legend-pin" aria-hidden="true"></span>Manual pin (not in OSM counts)</span>' +
       '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span>' +
+      '<span class="legend-item muted">OSM snapshot: ' + R.esc(legendSnap.snapshot_label) + ' (' + R.esc(legendSnapKind) + ')</span>' +
       '<span class="legend-item muted">Base imagery: ' + R.esc(R.normalizeImagery((p.map || {}).imagery || (p.map || {}).default_imagery).label) + '</span></div>';
 
     Array.prototype.forEach.call(wrap.querySelectorAll('input[data-layer]'), function (box) {
@@ -393,6 +405,11 @@
     }
   }
 
+  function builtYearsText(p) {
+    var m = p.map || {};
+    return R.builtYearsLabel((p.options || {}).years || m.year_catalog || []) || 'none yet';
+  }
+
   function renderMapYearBar(p) {
     var h = p.headline || {};
     var f = p.filters || {};
@@ -413,20 +430,25 @@
     var note = el('infraMapYearNote');
     if (!note) return;
     var activeRow = find(catalog, function (c) { return String(c.year) === active; });
+    var snap = R.normalizeInfraSnapshot((p.map || {}).infra_snapshot || h.infra_snapshot);
+    var snapYear = snap.snapshot_year === null ? 2026 : snap.snapshot_year;
     if (active === 'all') {
-      note.textContent = 'All built years (2015–2019, 2026): crash dots follow every built year. Year chips switch the map year; 2020–2025 are explicit No built dataset gaps, while the 12 mapped OSM infrastructure layers remain visible from the dated snapshot and are not year-specific.';
+      note.textContent = 'All built years (' + builtYearsText(p) + '): crash dots follow every built year. Year chips switch the map year; years without a built dataset show empty crash dots. OSM infrastructure shows the current ' + snapYear + ' snapshot in this all-built-years view (not year-specific here).';
     } else if (h.selected_year_missing || (activeRow && activeRow.available === false)) {
-      note.textContent = 'No built dataset for ' + active + ': crash dots are empty and nothing is estimated. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
+      note.textContent = 'No built dataset for ' + active + ': crash dots are empty and nothing is estimated. The 12 mapped OSM infrastructure layers stay visible using ' +
+        (snap.kind === 'year_specific'
+          ? 'the ' + snap.snapshot_label + ' (year-specific OSM snapshot for ' + active + ').'
+          : 'the current ' + snapYear + ' snapshot as an explicit fallback for ' + active + ' (no ' + active + ' OSM snapshot exists).');
     } else {
       var crashes = activeRow && activeRow.trusted !== undefined && activeRow.trusted !== null
         ? activeRow.trusted : h.spatial_crashes_used;
-      note.textContent = active + ' built dataset: ' + R.fmtNum(crashes) + ' trusted geocoded crash(es) in view. The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.';
+      note.textContent = active + ' built dataset: ' + R.fmtNum(crashes) + ' trusted geocoded crash(es) in view. OSM infrastructure uses the ' + snap.snapshot_label + ' (year-specific snapshot).';
     }
     var imagery = (p.map || {}).imagery || ((p.map || {}).year_imagery || {})[active] || (p.map || {}).default_imagery;
     if (imagery) {
       var im = R.normalizeImagery(imagery);
       if (active === 'all') {
-        note.textContent += ' Base map: ' + im.label + ' — pick a built year (2015–2019, 2026) for that year’s dated Esri Wayback imagery.';
+        note.textContent += ' Base map: ' + im.label + ' — pick a built year for that year’s dated Esri Wayback imagery.';
       } else if (im.kind === 'historical') {
         note.textContent += ' Base map: ' + im.label + ' — dated Esri Wayback release ' + (im.release || '') + ' from the ' + active + ' build.';
       } else if (im.year && !im.available) {
@@ -474,7 +496,8 @@
     var crashLayers = {};
     crashLayers['Crashes within threshold'] = nearLayer;
     crashLayers['Crashes farther away'] = farLayer;
-    R.applyMapImagery(reg, m.imagery || m.default_imagery || (m.year_imagery || {})['all']);
+    R.applyMapImagery(reg, m.imagery || m.default_imagery || (m.year_imagery || {})['all'],
+      m.infra_snapshot || (p.headline || {}).infra_snapshot);
     R.setMapLayers(reg, crashLayers, Object.keys(crashLayers));
     state.crashNearLayer = nearLayer;
     state.crashFarLayer = farLayer;
@@ -526,12 +549,15 @@
     var mix = s.mix_test || {};
     var nearBlock = row ? row.near[String(thr)] : null;
     var rawCount = row && row.raw_mapped_count !== undefined && row.raw_mapped_count !== null ? row.raw_mapped_count : null;
+    var sideSnap = R.normalizeInfraSnapshot(m.infra_snapshot || (p.headline || {}).infra_snapshot);
+    var sideSnapKind = sideSnap.kind === 'year_specific' ? 'year-specific' : (sideSnap.kind === 'fallback' ? 'explicit fallback' : 'current');
     side.innerHTML = '<div class="side-card-head">' +
       '<div class="eyebrow">Selected infrastructure</div>' +
       '<h3>' + R.esc(s.label || selMeta.label) + '</h3>' +
       '<p class="muted small">' + (s.low_coverage ? '<span class="data-pill is-partial">Low OSM coverage</span> ' : '<span class="data-pill is-measured">OSM mapped</span> ') +
       'Threshold: <strong>' + R.fmtNum(thr) + ' m</strong></p></div>' +
       '<dl class="fact-list">' +
+      R.popupRow('OSM snapshot', R.esc(sideSnap.snapshot_label) + ' <span class="muted">(' + R.esc(sideSnapKind) + ')</span>') +
       R.popupRow('All mapped types on map', R.fmtNum(m.all_infra_mapped_total) + ' <span class="muted">across ' + R.fmtNum(layersData.length) + ' types</span>') +
       R.popupRow('Physical mapped features (OSM)', R.fmtNum(m.infra_mapped_total) + ' <span class="muted">in snapshot' + (rawCount !== null ? ' · ' + R.fmtNum(rawCount) + ' raw OSM elements' : '') + '</span>') +
       R.popupRow('Crashes within threshold', R.fmtNum(s.near_crashes) + ' <span class="muted">(' + R.fmtPct(p.headline.near_share_pct) + ' of mapped crashes)</span>') +
@@ -2055,14 +2081,21 @@
     var wrap = el('infraNotes');
     var items = (p.limitations || p.notes || []).slice();
     if (p.available) {
-      var snap = (p.headline || {}).infra_snapshot || {};
-      var dd = snap.dedupe || {};
-      var ts = (snap.osm_base_timestamps || [])[0] || ((snap.pbf || {}).header_timestamp) || null;
-      items.push('OSM snapshot: ' + (snap.source || 'OpenStreetMap') + ' · ' + (snap.license || 'ODbL') +
-        (ts ? ' · OSM data timestamp ' + ts : '') + ' · fetched ' + R.fmtDate(snap.fetched_at) + ' · ' +
-        R.fmtNum(snap.feature_count) + ' physical features within ' + R.fmtNum(snap.near_road_km, 1) + ' km of the N1 corridor' +
-        (snap.raw_feature_count !== undefined && snap.raw_feature_count !== null
-          ? ' (assembled from ' + R.fmtNum(snap.raw_feature_count) + ' raw OSM elements; ' + R.fmtNum(dd.removed_total) + ' duplicate/yard elements merged or excluded)'
+      var snapRaw = (p.headline || {}).infra_snapshot || {};
+      var snapMeta = R.normalizeInfraSnapshot(snapRaw);
+      var snapKindText = snapMeta.kind === 'year_specific'
+        ? 'year-specific snapshot for ' + (snapMeta.requested_year || snapMeta.snapshot_year)
+        : (snapMeta.kind === 'fallback'
+          ? 'explicit fallback to the current ' + snapMeta.snapshot_year + ' snapshot (no ' + (snapMeta.requested_year || 'selected') + ' snapshot exists)'
+          : 'current snapshot for the all-built-years/default view (not year-specific here)');
+      items.push('OSM snapshot for this view: ' + snapMeta.snapshot_label + ' — ' + snapKindText + '.');
+      var dd = snapRaw.dedupe || {};
+      var ts = (snapRaw.osm_base_timestamps || [])[0] || ((snapRaw.pbf || {}).header_timestamp) || null;
+      items.push('OSM snapshot: ' + (snapRaw.source || 'OpenStreetMap') + ' · ' + (snapRaw.license || 'ODbL') +
+        (ts ? ' · OSM data timestamp ' + ts : '') + ' · fetched ' + R.fmtDate(snapRaw.fetched_at) + ' · ' +
+        R.fmtNum(snapRaw.feature_count) + ' physical features within ' + R.fmtNum(snapRaw.near_road_km, 1) + ' km of the N1 corridor' +
+        (snapRaw.raw_feature_count !== undefined && snapRaw.raw_feature_count !== null
+          ? ' (assembled from ' + R.fmtNum(snapRaw.raw_feature_count) + ' raw OSM elements; ' + R.fmtNum(dd.removed_total) + ' duplicate/yard elements merged or excluded)'
           : '') + '.');
       items.push('Representative geometry: one physical feature per deduplicated OSM item (real point, line or polygon geometry; multi-part clusters keep all member ways). Exact great-circle distances to that geometry define the 100 m / 250 m / 500 m / 1 km thresholds. Deduplication fixes double counting inside OSM data; it cannot verify field ground truth or fill gaps where OSM has no mapped feature.');
     }

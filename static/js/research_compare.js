@@ -147,6 +147,11 @@
   }
 
   /* ------------------------------------------------------------- map */
+  function builtYearsText(p) {
+    var m = p.map || {};
+    return R.builtYearsLabel(m.year_catalog || (p.options || {}).years || []) || 'none yet';
+  }
+
   function mapViewFor(p, yearKey) {
     var m = p.map || {};
     if (!yearKey || yearKey === 'all') {
@@ -159,6 +164,9 @@
         crash_count: (m.crashes || []).length,
         hotspots: m.hotspots || [], controls: m.controls || [], links: m.links || [],
         crashes: m.crashes || [], notes: [], segmentation_note: m.segmentation_note || '',
+        infra_layers: m.infra_layers || [],
+        all_infra_mapped_total: m.all_infra_mapped_total,
+        infra_snapshot: m.infra_snapshot || null,
         imagery: m.default_imagery || (m.year_imagery || {})['all'] || null
       };
     }
@@ -169,12 +177,20 @@
         active_pair_ids: [], active_pair_count: 0, ranked_site_count: 0,
         ranked_site_ids: [], matched_site_ids: [], unmatched_site_ids: [], filtered_out_site_ids: [],
         crash_count: 0, hotspots: [], controls: [], links: [], crashes: [],
+        infra_layers: m.infra_layers || [],
+        all_infra_mapped_total: m.all_infra_mapped_total,
+        infra_snapshot: m.infra_snapshot || null,
         notes: ['No built dataset exists for ' + yearKey + '. Nothing is estimated.'], segmentation_note: '',
         imagery: (m.year_imagery || {})[String(yearKey)] || m.default_imagery || null
       };
     }
     var out = {};
     Object.keys(v).forEach(function (k) { out[k] = v[k]; });
+    // Every year view carries its own OSM snapshot layers (fallback copy is
+    // defensive only, for older payloads or a missing snapshot file).
+    if (!out.infra_layers) out.infra_layers = m.infra_layers || [];
+    if (!out.infra_snapshot) out.infra_snapshot = m.infra_snapshot || null;
+    if (out.all_infra_mapped_total === undefined) out.all_infra_mapped_total = m.all_infra_mapped_total;
     out.crashes = v.available
       ? (m.crashes || []).filter(function (cr) { return Number(cr.year) === Number(yearKey); })
       : [];
@@ -253,9 +269,13 @@
     var h = pair.hotspot, c = pair.control;
     var yearNotice = '';
     if (key) {
+      var ySnap = R.normalizeInfraSnapshot(view && view.infra_snapshot);
+      var snapLine = ySnap.kind === 'fallback'
+        ? ' OSM infrastructure layers use the current ' + ySnap.snapshot_year + ' snapshot as an explicit fallback for ' + key + '.'
+        : ' OSM infrastructure layers use the ' + ySnap.snapshot_label + ' for this map year; paired statistics, site profiles and controls stay on the fixed 2026 snapshot.';
       yearNotice = unavailableYear
-        ? R.notice('warn', '<strong>No built dataset covers ' + R.esc(key) + '.</strong> Hotspot, control and crash layers are empty for this year; nothing is estimated.')
-        : R.notice('info', '<strong>' + R.esc(key) + ' map year.</strong> Hotspot rank, crashes, area counts and hotspot land cover are year-specific. Control land cover is the latest-matched segmentation and is <strong>not year-specific</strong>.');
+        ? R.notice('warn', '<strong>No built dataset covers ' + R.esc(key) + '.</strong> Hotspot, control and crash layers are empty for this year; nothing is estimated.' + R.esc(snapLine))
+        : R.notice('info', '<strong>' + R.esc(key) + ' map year.</strong> Hotspot rank, crashes, area counts and hotspot land cover are year-specific. Control land cover is the latest-matched segmentation and is <strong>not year-specific</strong>.' + R.esc(snapLine));
     }
     var body = yearNotice + '<div class="pair-drawer-head">' +
       R.popupRow('Pair', R.esc(pair.pair_id) + ' · ' + R.fmtKm(pair.separation_km, 2) + ' apart') +
@@ -308,6 +328,7 @@
     var yLabel = isAll ? 'All built years' : String(view.year);
     var statusLabel = missing ? 'No built dataset' : 'Built dataset';
     var imagery = view.imagery || (m.year_imagery || {})[isAll ? 'all' : String(view.year)] || m.default_imagery;
+    var infraSnap = R.normalizeInfraSnapshot(view.infra_snapshot || m.infra_snapshot);
     function stat(label, value) {
       return '<span class="map-year-stat"><em>' + R.esc(label) + '</em><b>' + R.esc(value) + '</b></span>';
     }
@@ -323,10 +344,10 @@
         stat('Trusted crashes in view', (m.crashes || []).length) +
         '</div>' +
         '<p class="map-year-caveat">Default view keeps all ' + (p.pairs || []).length +
-        ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (2015–2019, 2026). ' +
-        'Choose a year above to see that year\'s ranked hotspots, active pairs, crash dots and year-specific hotspot land cover. ' +
+        ' matched pairs and all ' + (m.crashes || []).length + ' trusted crashes across the built years (' + builtYearsText(p) + '). ' +
+        'Choose a year above to see that year\'s ranked hotspots, active pairs, crash dots, year-specific hotspot land cover and that year\'s OSM infrastructure snapshot. ' +
         'Control land cover was segmented once using the matched hotspot\'s latest radius and imagery year, so it is not year-specific.</p>' +
-        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>';
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery, infraSnap)) + '</p>';
     } else if (!missing) {
       html += '<div class="map-year-stats">' +
         stat('Active matched pairs', view.active_pair_count) +
@@ -344,7 +365,7 @@
           R.esc(view.year) + ' are excluded by the current district / section / setting filters.</p>';
       }
       html += '<p class="map-year-caveat">' + R.esc(view.segmentation_note || m.segmentation_note || '') + '</p>' +
-        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>';
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery, infraSnap)) + '</p>';
       if ((view.notes || []).length) {
         html += '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>';
       }
@@ -354,8 +375,13 @@
         '</div>' +
         '<p class="map-year-caveat map-year-caveat-strong">No built crash dataset covers ' + R.esc(view.year) +
         '. Hotspot, control, link and crash map layers are empty; nothing is interpolated or estimated. ' +
-        'The 12 mapped OSM infrastructure layers still show the dated snapshot, which is not year-specific.</p>' +
-        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery)) + '</p>' +
+        (infraSnap.kind === 'year_specific'
+          ? 'The 12 mapped OSM infrastructure layers stay visible using the ' + R.esc(infraSnap.snapshot_label) +
+            ' (year-specific OSM snapshot for ' + R.esc(view.year) + ').</p>'
+          : 'The 12 mapped OSM infrastructure layers stay visible using the current ' +
+            R.esc(infraSnap.snapshot_year === null ? 2026 : infraSnap.snapshot_year) +
+            ' OSM snapshot as an explicit fallback for ' + R.esc(view.year) + '.</p>') +
+        '<p class="map-year-caveat map-year-imagery-caveat">' + R.esc(R.imageryNote(imagery, infraSnap)) + '</p>' +
         ((view.notes || []).length ? '<ul class="map-year-notes">' + view.notes.map(function (n) { return '<li>' + R.esc(n) + '</li>'; }).join('') + '</ul>' : '');
     }
     html += '</div>';
@@ -363,18 +389,23 @@
     if (note) {
       var im = R.normalizeImagery(imagery);
       if (isAll) {
-        note.textContent = 'All built years (2015–2019, 2026): ' + (p.pairs || []).length + ' matched pairs and ' +
+        note.textContent = 'All built years (' + builtYearsText(p) + '): ' + (p.pairs || []).length + ' matched pairs and ' +
           (m.crashes || []).length + ' trusted crashes. Year chips switch the map only; filters and statistical tables stay unchanged. ' +
           'Base map: ' + im.label + ' — pick a built year for that year’s dated Esri Wayback imagery. ' +
+          'OSM infrastructure: ' + infraSnap.snapshot_label + ' (current snapshot). ' +
           R.ZOOM_VIEW_HINT;
       } else if (missing) {
-        note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. Mapped OSM infrastructure remains visible. ' +
+        note.textContent = 'No built dataset for ' + view.year + ': hotspot, control, link and crash layers are empty. ' +
+          (infraSnap.kind === 'year_specific'
+            ? 'Mapped OSM infrastructure uses the ' + infraSnap.snapshot_label + ' (year-specific). '
+            : 'Mapped OSM infrastructure remains visible using the current ' + (infraSnap.snapshot_year === null ? 2026 : infraSnap.snapshot_year) +
+              ' snapshot as an explicit fallback. ') +
           'Base map: current Esri imagery (no historical ' + view.year + ' map is assigned). ' +
           R.ZOOM_VIEW_HINT;
       } else {
         note.textContent = view.year + ' built dataset: ' + view.active_pair_count + ' active matched pair(s), ' +
           view.ranked_site_count + ' ranked hotspot site(s) and ' + view.crash_count + ' trusted crash(es) in view. ' +
-          'Base map: ' + im.label + '. ' + R.ZOOM_VIEW_HINT;
+          'Base map: ' + im.label + '. OSM infrastructure: ' + infraSnap.snapshot_label + ' (year-specific). ' + R.ZOOM_VIEW_HINT;
       }
     }
   }
@@ -393,15 +424,25 @@
         '<span class="legend-item"><i style="background:#e2542c;border-radius:50%;opacity:.62"></i>Crash in hotspot circle</span>' +
         '<span class="legend-item"><i style="background:#7c8580;border-radius:50%;opacity:.55"></i>Other trusted crash</span>';
     }
-    var legendImagery = R.normalizeImagery(view.imagery || (p.map || {}).default_imagery);
+    var pMap = p.map || {};
+    var legendImagery = R.normalizeImagery(view.imagery || pMap.default_imagery);
+    var legendSnap = R.normalizeInfraSnapshot(view.infra_snapshot || pMap.infra_snapshot);
+    var legendLayers = view.infra_layers || pMap.infra_layers || [];
+    var snapText = legendSnap.kind === 'year_specific'
+      ? 'OSM infrastructure: ' + legendSnap.snapshot_label + ' (year-specific)'
+      : legendSnap.kind === 'fallback'
+        ? 'OSM infrastructure: current ' + (legendSnap.snapshot_year === null ? 2026 : legendSnap.snapshot_year) +
+          ' snapshot (explicit fallback for ' + view.year + ')'
+        : 'OSM infrastructure: ' + legendSnap.snapshot_label + ' (current, all built years)';
     footer += '<span class="legend-item muted">Base imagery: ' + R.esc(legendImagery.label) + '</span>';
-    footer += '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage · OSM infrastructure is not year-specific</span>';
+    footer += '<span class="legend-item muted">' + R.esc(snapText) + '</span>';
+    footer += '<span class="legend-item muted"><span class="infra-legend-dagger">†</span> low OSM coverage</span>';
     R.renderInfraLegend({
       wrap: wrap,
-      layers: (p.map || {}).infra_layers || [],
+      layers: legendLayers,
       layerOn: state.layerOn,
       prefix: 'compareInfraLayer_',
-      note: 'All 12 mapped OSM infrastructure types are drawn with real point/line/polygon geometry in every map year. Tick to show/hide a type; click any mapped feature for its name and OSM details.',
+      note: 'All 12 mapped OSM infrastructure types are drawn with real point/line/polygon geometry for the selected map year. Tick to show/hide a type; click any mapped feature for its name and OSM details. Snapshot: ' + legendSnap.snapshot_label + '.',
       footerHtml: footer,
       onToggle: function (key, on) {
         var reg = R.getMap('compareMap');
@@ -470,8 +511,9 @@
       return;
     }
     var m = p.map || {};
+    var layersData = view.infra_layers || m.infra_layers || [];
     teardownCompareInfra(reg);
-    var overlay = R.buildInfraOverlay(reg, m.infra_layers || [], state.layerOn);
+    var overlay = R.buildInfraOverlay(reg, layersData, state.layerOn);
     state.infraGroups = overlay.groups;
     state.infraGroupMap = overlay.groupMap;
     var renderer = overlay.renderer;
@@ -528,7 +570,8 @@
       'Pair links': links,
       'Crash dots': crashes
     };
-    R.applyMapImagery(reg, view.imagery || m.default_imagery || (m.year_imagery || {})['all']);
+    R.applyMapImagery(reg, view.imagery || m.default_imagery || (m.year_imagery || {})['all'],
+      view.infra_snapshot || m.infra_snapshot);
     R.setMapLayers(reg, layers, ['Hotspot sites', 'Matched controls', 'Pair links', 'Crash dots']);
     state.mapOrderLayers = [links, crashes, ctls, hots];
     restackCompareMap(reg);

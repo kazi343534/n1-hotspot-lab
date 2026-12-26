@@ -241,6 +241,63 @@ window.N1Research = (function () {
   var CURRENT_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
   var ZOOM_VIEW_HINT = 'Your zoom and centre are kept when you switch year or base imagery; Esri Wayback reuses unchanged tiles, so nearby years can look identical at low zoom — zoom in for the latest detail each dated release actually has.';
 
+  /* OSM infrastructure snapshots follow the selected map year. Every year
+     2015–2026 has its own dated OSM snapshot (2026 is the base/current
+     snapshot); the all-built-years/default view uses the base 2026 snapshot.
+     A year whose snapshot file is missing falls back explicitly with
+     snapshot_kind = 'fallback'. */
+  function normalizeInfraSnapshot(snap) {
+    var s = snap || {};
+    var kind = String(s.snapshot_kind || '').toLowerCase();
+    if (kind !== 'year_specific' && kind !== 'fallback') kind = 'current';
+    var year = s.snapshot_year !== undefined && s.snapshot_year !== null && s.snapshot_year !== '' && isFinite(Number(s.snapshot_year))
+      ? Number(s.snapshot_year) : null;
+    var reqYear = s.requested_year !== undefined && s.requested_year !== null && s.requested_year !== '' && isFinite(Number(s.requested_year))
+      ? Number(s.requested_year) : null;
+    var label = s.snapshot_label || (year
+      ? (kind === 'year_specific' && year < 2020
+        ? 'OSM ' + year + ' snapshot · Geofabrik extract'
+        : (kind === 'year_specific' ? 'OSM ' + year + ' snapshot' : 'Current OSM snapshot (' + year + ')'))
+      : 'OSM infrastructure snapshot');
+    return {
+      kind: kind,
+      is_year_specific: s.is_year_specific !== undefined ? !!s.is_year_specific : kind === 'year_specific',
+      requested_year: reqYear,
+      snapshot_year: year,
+      snapshot_file: s.snapshot_file || null,
+      snapshot_label: label,
+      snapshot_fallback_reason: s.snapshot_fallback_reason || null,
+      feature_count: s.feature_count,
+      raw_feature_count: s.raw_feature_count
+    };
+  }
+
+  function infraSnapshotTag(snap) {
+    var s = normalizeInfraSnapshot(snap);
+    if (s.kind === 'year_specific') return s.snapshot_year + ' snapshot (year-specific)';
+    if (s.kind === 'fallback') return 'current ' + (s.snapshot_year === null ? '' : s.snapshot_year) + ' snapshot (fallback)';
+    return 'current ' + (s.snapshot_year === null ? '' : s.snapshot_year) + ' snapshot';
+  }
+
+  function infraSnapshotNote(snap) {
+    var s = normalizeInfraSnapshot(snap);
+    if (s.kind === 'year_specific') {
+      if (s.snapshot_year === 2026) {
+        return 'OSM infrastructure layers use the ' + s.snapshot_label + ' for this selected year ' +
+          '(year-specific base 2026 snapshot).';
+      }
+      return 'OSM infrastructure layers use the ' + s.snapshot_label + ' for this selected year ' +
+        '(year-specific OSM snapshot, not the current 2026 snapshot).';
+    }
+    if (s.kind === 'fallback') {
+      var sy = s.snapshot_year === null ? 2026 : s.snapshot_year;
+      var reason = s.snapshot_fallback_reason || ('The current ' + sy + ' OSM snapshot is shown.');
+      return 'OSM infrastructure layers use the current ' + sy + ' OSM snapshot as an explicit fallback. ' + reason;
+    }
+    return 'OSM infrastructure layers use the ' + s.snapshot_label +
+      ' — current snapshot, not year-specific in the all-built-years/default view.';
+  }
+
   /* Base-map imagery descriptors come from each built dataset's build.json
      imagery block (Esri Wayback release/date/tile URL). The all-built-years view
      and years with no built dataset use current Esri World Imagery instead. */
@@ -266,13 +323,13 @@ window.N1Research = (function () {
     if (!note) {
       if (kind === 'historical') {
         note = 'Dated Esri Wayback release' + (release ? ' ' + release : '') + (date ? ' (' + date + ')' : '') +
-          ' from this year’s build. The 12 OSM infrastructure layers remain one dated snapshot.';
+          ' from this year’s build.';
       } else if (status === 'all_built_years' || !year) {
-        note = 'All built years are shown together, so current Esri imagery is used. Pick a built year (2015–2019, 2026) for that year’s dated Wayback imagery. OSM layers remain one dated snapshot.';
+        note = 'All built years are shown together, so current Esri imagery is used. Pick a built year for that year’s dated Wayback imagery.';
       } else if (status === 'no_built_dataset' || !available) {
-        note = 'No built dataset exists for ' + (year || 'this year') + ', so no historical map is assigned; current Esri imagery is shown. OSM layers remain one dated snapshot.';
+        note = 'No built dataset exists for ' + (year || 'this year') + ', so no historical map is assigned; current Esri imagery is shown.';
       } else {
-        note = 'Current Esri imagery is used because this build recorded no historical imagery metadata. OSM layers remain one dated snapshot.';
+        note = 'Current Esri imagery is used because this build recorded no historical imagery metadata.';
       }
     }
     return {
@@ -302,22 +359,22 @@ window.N1Research = (function () {
     return 'Satellite · current (all built years)';
   }
 
-  function imageryNote(imagery) {
+  function imageryNote(imagery, infraMeta) {
     var im = normalizeImagery(imagery);
+    var text;
     if (im.kind === 'historical') {
-      return 'Base imagery: ' + im.label + ' (dated Esri Wayback tiles' +
-        (im.release ? ', release ' + im.release : '') + ', from the ' + (im.year || 'built') + ' build). ' +
-        'The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+      text = 'Base imagery: ' + im.label + ' (dated Esri Wayback tiles' +
+        (im.release ? ', release ' + im.release : '') + ', from the ' + (im.year || 'built') + ' build).';
+    } else if (im.year && !im.available) {
+      text = 'Base imagery: current Esri World Imagery — no built dataset exists for ' + im.year +
+        ', so no ' + im.year + ' historical map is assigned.';
+    } else if (im.year) {
+      text = 'Base imagery: current Esri World Imagery (no historical imagery metadata was recorded for ' + im.year + ').';
+    } else {
+      text = 'Base imagery: current Esri World Imagery (all built years are shown together). Pick a built year for that year’s dated Esri Wayback imagery.';
     }
-    if (im.year && !im.available) {
-      return 'Base imagery: current Esri World Imagery — no built dataset exists for ' + im.year +
-        ', so no ' + im.year + ' historical map is assigned. The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
-    }
-    if (im.year) {
-      return 'Base imagery: current Esri World Imagery (no historical imagery metadata was recorded for ' +
-        im.year + '). The 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
-    }
-    return 'Base imagery: current Esri World Imagery (all built years are shown together). Pick a built year (2015–2019, 2026) for that year’s dated Esri Wayback imagery; the 12 OSM infrastructure layers are one dated snapshot and are not year-specific.';
+    if (infraMeta) text += ' ' + infraSnapshotNote(infraMeta);
+    return text;
   }
 
   function ensureImageryBadge(reg) {
@@ -339,11 +396,12 @@ window.N1Research = (function () {
     return reg.imageryBadge;
   }
 
-  function updateImageryBadge(reg, imagery) {
+  function updateImageryBadge(reg, imagery, infraMeta) {
     ensureImageryBadge(reg);
     var badgeEl = reg.imageryBadgeEl;
     if (!badgeEl) return;
     var im = normalizeImagery(imagery);
+    var snap = infraMeta ? normalizeInfraSnapshot(infraMeta) : null;
     var stateClass = im.kind === 'historical' ? 'is-historical' : (im.available ? 'is-current' : 'is-missing');
     badgeEl.className = 'map-imagery-badge leaflet-control ' + stateClass;
     badgeEl.setAttribute('data-imagery-status', im.status);
@@ -351,10 +409,18 @@ window.N1Research = (function () {
     badgeEl.setAttribute('data-imagery-year', im.year === null ? '' : String(im.year));
     badgeEl.setAttribute('data-imagery-release', im.release || '');
     badgeEl.setAttribute('data-tile-url', im.tile_url);
+    if (snap) {
+      badgeEl.setAttribute('data-infra-kind', snap.kind);
+      badgeEl.setAttribute('data-infra-year', snap.snapshot_year === null ? '' : String(snap.snapshot_year));
+      badgeEl.setAttribute('data-infra-file', snap.snapshot_file || '');
+      badgeEl.setAttribute('data-infra-label', snap.snapshot_label);
+    }
+    var osmLine = snap
+      ? '<span class="map-imagery-osm">OSM markers: ' + esc(infraSnapshotTag(snap)) + '</span>'
+      : '';
     badgeEl.innerHTML = '<span class="map-imagery-kicker">Base imagery</span>' +
       '<strong class="map-imagery-label">' + esc(im.label) + '</strong>' +
-      '<span class="map-imagery-note">' + esc(im.note) + '</span>' +
-      '<span class="map-imagery-osm">OSM markers: dated snapshot (not year-specific)</span>';
+      '<span class="map-imagery-note">' + esc(im.note) + '</span>' + osmLine;
   }
 
   function mapLayerControl(reg) {
@@ -366,7 +432,7 @@ window.N1Research = (function () {
     return L.control.layers(base, allOverlays, { collapsed: true });
   }
 
-  function applyMapImagery(reg, imagery) {
+  function applyMapImagery(reg, imagery, infraMeta) {
     if (!reg || !reg.map) return null;
     var im = normalizeImagery(imagery);
     var map = reg.map;
@@ -383,8 +449,9 @@ window.N1Research = (function () {
       reg.base.sat = layer;
     }
     reg.imagery = im;
+    reg.infraSnapshot = infraMeta ? normalizeInfraSnapshot(infraMeta) : null;
     reg.baseSatName = imageryBaseName(im);
-    updateImageryBadge(reg, im);
+    updateImageryBadge(reg, im, infraMeta);
     if (reg.control && reg.layers) {
       reg.control.remove();
       reg.control = mapLayerControl(reg);
@@ -567,9 +634,9 @@ window.N1Research = (function () {
   }
 
   /* ------------------------------------------------ shared OSM infra map overlay
-     Every research map (F2 / F3 / F4) draws the same 12 mapped OSM infrastructure
-     layers from the dated snapshot with real point / line / polygon geometry,
-     clickable popups, shared canvas hit tolerance and a 12-item legend. */
+     Every research map (F2 / F3 / F4) draws 12 mapped OSM infrastructure layers
+     from the snapshot selected for the map year, with real point / line / polygon
+     geometry, clickable popups, shared canvas hit tolerance and a 12-item legend. */
   function ensureInfraPane(map) {
     if (!map) return;
     if (!map.getPane('infraVectorPane')) {
@@ -657,7 +724,7 @@ window.N1Research = (function () {
         tagKeys.map(function (k) { return esc(k + '=' + tags[k]); }).join(' · ') + '</strong></div>';
     }
     html += popupRow('Location', fmtLatLon(f.lat, f.lon));
-    html += '<p class="infra-popup-foot">From the dated OSM snapshot — mapped, not field-verified. Counts are physical mapped features.</p></div>';
+    html += '<p class="infra-popup-foot">From the year’s OSM snapshot — mapped, not field-verified. Counts are physical mapped features.</p></div>';
     return html;
   }
 
@@ -776,7 +843,7 @@ window.N1Research = (function () {
         '<button type="button" class="infra-legend-count" data-layer-toggle="' + esc(key) + '" title="Show/hide ' + esc(label.toLowerCase()) +
         ' layer">' + fmtNum(layerMeta.mapped_count) + '</button></div>';
     }).join('');
-    var note = opts.note || 'All 12 mapped infrastructure types are drawn with real point/line/polygon geometry from the dated OSM snapshot. Tick to show/hide a layer; click any mapped feature for its name and OSM details.';
+    var note = opts.note || 'All 12 mapped infrastructure types are drawn with real point/line/polygon geometry from the selected year’s OSM snapshot. Tick to show/hide a layer; click any mapped feature for its name and OSM details.';
     wrap.innerHTML = '<div class="infra-legend-head"><span class="eyebrow">Map layers &amp; legend</span>' +
       '<span class="muted small">' + esc(note) + '</span></div>' +
       '<div class="infra-legend-grid">' + items + '</div>' +
@@ -798,6 +865,30 @@ window.N1Research = (function () {
         setLayer(key, layerOn[key] === false);
       });
     });
+  }
+
+  /* Compact label of built years from a year catalog or list of years, e.g.
+     "2015–2019, 2026" when 2020–2025 are missing, or "2015–2026" when all
+     years are built. Accepts catalog rows ({year, available}) or plain years. */
+  function builtYearsLabel(years) {
+    var nums = [];
+    (years || []).forEach(function (c) {
+      var obj = c && typeof c === 'object';
+      if (obj && c.available === false) return;
+      var n = Number(obj ? c.year : c);
+      if (isFinite(n) && nums.indexOf(n) < 0) nums.push(n);
+    });
+    nums.sort(function (a, b) { return a - b; });
+    if (!nums.length) return '';
+    var parts = [], start = nums[0], prev = nums[0];
+    for (var i = 1; i <= nums.length; i += 1) {
+      if (i < nums.length && nums[i] === prev + 1) { prev = nums[i]; continue; }
+      if (start === prev) parts.push(String(start));
+      else if (prev === start + 1) parts.push(start + ', ' + prev);
+      else parts.push(start + '–' + prev);
+      if (i < nums.length) { start = nums[i]; prev = nums[i]; }
+    }
+    return parts.join(', ');
   }
 
   function mapYearBar(bar, opts) {
@@ -839,6 +930,8 @@ window.N1Research = (function () {
     fitBoundsOnce: fitBoundsOnce, resetView: resetView, invalidate: invalidate,
     CURRENT_TILE_URL: CURRENT_TILE_URL, ZOOM_VIEW_HINT: ZOOM_VIEW_HINT, normalizeImagery: normalizeImagery,
     imageryBaseName: imageryBaseName, imageryNote: imageryNote, applyMapImagery: applyMapImagery,
+    normalizeInfraSnapshot: normalizeInfraSnapshot, infraSnapshotTag: infraSnapshotTag,
+    infraSnapshotNote: infraSnapshotNote,
     popupRow: popupRow, openDrawer: openDrawer, closeDrawer: closeDrawer,
     sharesHtml: sharesHtml, infraListHtml: infraListHtml, sourcesHtml: sourcesHtml,
     ensureInfraPane: ensureInfraPane, infraRenderer: infraRenderer,
@@ -847,6 +940,6 @@ window.N1Research = (function () {
     featureLabel: featureLabel, featurePopupHtml: featurePopupHtml,
     addMappedFeature: addMappedFeature, layerShape: layerShape,
     buildInfraOverlay: buildInfraOverlay, renderInfraLegend: renderInfraLegend,
-    restackVectorLayers: restackVectorLayers, mapYearBar: mapYearBar
+    restackVectorLayers: restackVectorLayers, builtYearsLabel: builtYearsLabel, mapYearBar: mapYearBar
   };
 })();

@@ -1,0 +1,1213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>N1 Hotspot Lab — Project Methodology</title>
+<style>
+  :root {
+    --paper: #f4f1e8;
+    --paper-deep: #ece7da;
+    --card: #fffdf8;
+    --ink: #12211e;
+    --ink-soft: #35443f;
+    --muted: #6f7a74;
+    --line: #e1dacb;
+    --line-strong: #d2c8b4;
+    --accent: #e2542c;
+    --accent-dark: #b43e1b;
+    --accent-soft: #fbe9e1;
+    --teal: #146b5e;
+    --teal-soft: #e4efeb;
+    --gold: #d9a441;
+    --gold-soft: #fbf2de;
+    --navy: #153a4a;
+  }
+  @page { size: A4; margin: 16mm 14mm 17mm 14mm; }
+  @page cover { margin: 0; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--paper);
+    font: 9.6pt/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+  }
+  h1, h2, h3, h4 { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; color: var(--ink); margin: 0; font-weight: 700; line-height: 1.18; }
+  h2 { font-size: 20pt; margin: 0 0 4mm; letter-spacing: -0.2pt; }
+  h3 { font-size: 12.5pt; margin: 5.5mm 0 1.8mm; color: var(--navy); }
+  h4 { font-size: 10.2pt; margin: 4mm 0 1.2mm; color: var(--teal); }
+  p { margin: 0 0 2.4mm; color: var(--ink-soft); }
+  ul, ol { margin: 0 0 2.8mm; padding-left: 5mm; color: var(--ink-soft); }
+  li { margin: 0 0 1.1mm; }
+  strong { color: var(--ink); }
+  em { color: var(--ink); }
+  small { font-size: 8.2pt; color: var(--muted); }
+  code, pre { font-family: "SF Mono", Menlo, Consolas, monospace; }
+  code { font-size: 8.3pt; background: var(--paper-deep); padding: 0.4mm 1.2mm; border-radius: 2mm; color: var(--navy); }
+  pre { background: #102a33; color: #e8f1ec; padding: 3mm 3.6mm; border-radius: 2.6mm; font-size: 8pt; line-height: 1.45; white-space: pre-wrap; margin: 1.5mm 0 3mm; }
+  pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; }
+  a { color: var(--teal); text-decoration: none; }
+
+  .page-break { break-before: page; page-break-before: always; }
+  .avoid { break-inside: avoid; page-break-inside: avoid; }
+
+  /* ---------- Cover ---------- */
+  .cover {
+    page: cover;
+    width: 210mm;
+    height: 297mm;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(120mm 90mm at 88% 2%, rgba(217,164,65,.22), transparent 70%),
+      radial-gradient(140mm 110mm at -4% 96%, rgba(20,107,94,.20), transparent 68%),
+      var(--paper);
+    padding: 26mm 20mm 18mm;
+    display: flex;
+    flex-direction: column;
+  }
+  .cover .rule { width: 22mm; height: 1.4mm; background: var(--accent); border-radius: 2mm; margin-bottom: 7mm; }
+  .eyebrow { font-size: 8.6pt; letter-spacing: 2.4pt; text-transform: uppercase; color: var(--teal); font-weight: 700; margin: 0 0 4mm; }
+  .cover h1 { font-size: 43pt; letter-spacing: -1pt; line-height: 1.02; margin: 0 0 7mm; }
+  .cover .sub { font-family: "Iowan Old Style", Georgia, serif; font-size: 16pt; line-height: 1.34; color: var(--ink-soft); max-width: 150mm; margin: 0 0 4mm; }
+  .cover .meta { font-size: 9pt; color: var(--muted); margin-top: 2mm; }
+  .cover .chips { margin-top: 12mm; display: flex; flex-wrap: wrap; gap: 2.4mm; max-width: 165mm; }
+  .cover .chip { background: rgba(255,253,248,.78); border: 0.3mm solid var(--line-strong); border-radius: 3mm; padding: 2.2mm 3.2mm; font-size: 8.2pt; color: var(--ink-soft); }
+  .cover .chip b { color: var(--navy); font-weight: 700; }
+  .cover .foot { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; border-top: 0.3mm solid var(--line-strong); padding-top: 4mm; font-size: 8pt; color: var(--muted); }
+  .cover .foot strong { display: block; color: var(--ink); font-family: "Iowan Old Style", Georgia, serif; font-size: 10.5pt; margin-bottom: 0.6mm; }
+  .cover h2 { font-size: 22pt; }
+
+  /* ---------- TOC ---------- */
+  .toc { margin-top: 2mm; }
+  .toc ol { list-style: none; padding: 0; margin: 0; columns: 2; column-gap: 11mm; }
+  .toc li { break-inside: avoid; display: flex; gap: 2.4mm; align-items: baseline; padding: 1.25mm 0; border-bottom: 0.25mm dotted var(--line-strong); font-size: 8.8pt; color: var(--ink-soft); }
+  .toc li .n { font-family: "Iowan Old Style", Georgia, serif; color: var(--accent); font-weight: 700; min-width: 6mm; }
+  .toc li b { color: var(--ink); font-weight: 600; }
+  .toc .sub { display: block; font-size: 7.6pt; color: var(--muted); }
+
+  /* ---------- Layout helpers ---------- */
+  .kicker { font-size: 7.8pt; letter-spacing: 1.9pt; text-transform: uppercase; color: var(--teal); font-weight: 700; margin: 0 0 1.6mm; }
+  .lede { font-family: "Iowan Old Style", Georgia, serif; font-size: 12pt; line-height: 1.42; color: var(--ink-soft); margin: 0 0 4mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.4mm; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; }
+  .card { background: var(--card); border: 0.3mm solid var(--line); border-radius: 3.2mm; padding: 3.6mm 4mm; box-shadow: 0 1px 2px rgba(29,39,34,.04); }
+  .card h4 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+  .stat { background: var(--card); border: 0.3mm solid var(--line); border-radius: 3.2mm; padding: 3mm 3.2mm; }
+  .stat .v { font-family: "Iowan Old Style", Georgia, serif; font-size: 19pt; font-weight: 700; color: var(--navy); line-height: 1.05; }
+  .stat .l { font-size: 7.7pt; color: var(--muted); margin-top: 1.1mm; line-height: 1.3; }
+  .note { background: var(--teal-soft); border-left: 1.4mm solid var(--teal); border-radius: 0 2.6mm 2.6mm 0; padding: 3mm 4mm; margin: 2.5mm 0 3.5mm; font-size: 8.9pt; color: #17453d; }
+  .warn { background: var(--gold-soft); border-left: 1.4mm solid var(--gold); border-radius: 0 2.6mm 2.6mm 0; padding: 3mm 4mm; margin: 2.5mm 0 3.5mm; font-size: 8.9pt; color: #59410f; }
+  .accentbox { background: var(--accent-soft); border-left: 1.4mm solid var(--accent); border-radius: 0 2.6mm 2.6mm 0; padding: 3mm 4mm; margin: 2.5mm 0 3.5mm; font-size: 8.9pt; color: #6b2a15; }
+  .note p, .warn p, .accentbox p { color: inherit; margin: 0; }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; margin: 1.6mm 0 4mm; font-size: 8.2pt; background: var(--card); border-radius: 2.4mm; overflow: hidden; }
+  thead th { background: var(--navy); color: #f3f6f4; text-align: left; padding: 2.1mm 2.4mm; font-weight: 600; font-size: 7.7pt; letter-spacing: .3pt; }
+  tbody td, tbody th { padding: 1.8mm 2.4mm; border-bottom: 0.25mm solid var(--line); vertical-align: top; color: var(--ink-soft); }
+  tbody th { text-align: left; font-weight: 600; color: var(--ink); background: rgba(236,231,218,.38); }
+  tbody tr:nth-child(even) td { background: rgba(236,231,218,.28); }
+  tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.c, th.c { text-align: center; }
+  .tag { display: inline-block; padding: 0.4mm 1.8mm; border-radius: 2mm; font-size: 7.1pt; font-weight: 700; letter-spacing: .2pt; }
+  .tag.ok { background: var(--teal-soft); color: #0e4c42; }
+  .tag.gap { background: #f6e8e5; color: #8b3226; }
+  .tag.fix { background: var(--gold-soft); color: #6b4c10; }
+  .tag.info { background: #e7eef3; color: #1c4258; }
+
+  /* ---------- Flow diagram ---------- */
+  .flow { display: flex; align-items: stretch; gap: 2.2mm; margin: 2mm 0 4mm; }
+  .flow .step { flex: 1; background: var(--card); border: 0.3mm solid var(--line); border-top: 1.2mm solid var(--teal); border-radius: 2.6mm; padding: 2.6mm 2.6mm; }
+  .flow .step .sn { font-family: "Iowan Old Style", Georgia, serif; font-weight: 700; color: var(--accent); font-size: 9pt; }
+  .flow .step b { display: block; font-size: 8.4pt; margin: 0.6mm 0 0.8mm; color: var(--ink); }
+  .flow .step span { display: block; font-size: 7.5pt; color: var(--muted); line-height: 1.34; }
+  .flow .step.alt { border-top-color: var(--gold); }
+  .flow .step.alt2 { border-top-color: var(--accent); }
+
+  .module-band { display: flex; gap: 3mm; align-items: flex-start; background: var(--card); border: 0.3mm solid var(--line); border-radius: 3mm; padding: 3.4mm 3.8mm; margin-bottom: 3mm; break-inside: avoid; }
+  .module-band .badge { flex: 0 0 12mm; height: 12mm; border-radius: 3mm; background: var(--navy); color: #fff; font-family: "Iowan Old Style", Georgia, serif; font-size: 14pt; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .module-band .badge.a { background: var(--accent); }
+  .module-band .badge.t { background: var(--teal); }
+  .module-band .badge.g { background: var(--gold); color: #3c2c08; }
+  .module-band h4 { margin: 0 0 1mm; font-size: 10.6pt; color: var(--ink); }
+  .module-band p { margin: 0; font-size: 8.6pt; }
+
+  .formula { background: var(--paper-deep); border: 0.3mm solid var(--line-strong); border-radius: 2.6mm; padding: 3mm 4mm; margin: 1.5mm 0 3.4mm; font-family: "SF Mono", Menlo, monospace; font-size: 8.2pt; color: var(--navy); line-height: 1.6; }
+  .legend { display: flex; flex-wrap: wrap; gap: 1.6mm 4mm; margin: 1mm 0 3mm; font-size: 8pt; color: var(--ink-soft); }
+  .legend .dot { display: inline-block; width: 2.4mm; height: 2.4mm; border-radius: 50%; margin-right: 1.4mm; vertical-align: 0.3mm; }
+  .footer-note { margin-top: 6mm; border-top: 0.3mm solid var(--line-strong); padding-top: 2.6mm; font-size: 7.6pt; color: var(--muted); display: flex; justify-content: space-between; }
+  .doc-section { break-before: page; page-break-before: always; }
+  .doc-section:first-of-type { break-before: auto; page-break-before: auto; }
+  .sec-head { display: flex; align-items: baseline; gap: 3.4mm; border-bottom: 0.4mm solid var(--line-strong); padding-bottom: 2.2mm; margin-bottom: 3.6mm; }
+  .sec-head .num { font-family: "Iowan Old Style", Georgia, serif; font-size: 26pt; color: var(--accent); font-weight: 700; line-height: 1; }
+  .sec-head h2 { margin: 0; }
+  .sec-head .sub { font-size: 8pt; color: var(--muted); margin-left: auto; text-align: right; max-width: 70mm; }
+  .two-col { columns: 2; column-gap: 7mm; }
+  .two-col li, .two-col p { break-inside: avoid; }
+  .small-table { font-size: 7.8pt; }
+  .small-table tbody td, .small-table tbody th, .small-table thead th { padding: 1.5mm 2mm; }
+  .kv { display: grid; grid-template-columns: 44mm 1fr; gap: 0.6mm 3mm; font-size: 8.7pt; margin: 1mm 0 3.4mm; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; color: var(--ink-soft); }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ COVER -->
+<div class="cover">
+  <div class="rule"></div>
+  <p class="eyebrow">N1 Hotspot Lab · Project Methodology</p>
+  <h1>From crash CSV<br>to hotspot evidence</h1>
+  <p class="sub">How the N1 Hotspot Lab works, module by module — including the full Compare section and the year-specific OpenStreetMap infrastructure and dated imagery used on every research map.</p>
+  <p class="meta">N1 (Dhaka–Chattogram) Highway, Bangladesh · Study window 2015–2026 · Prepared 26 December 2026</p>
+  <div class="chips">
+    <div class="chip"><b>1,677</b> crash records</div>
+    <div class="chip"><b>1,627</b> trusted geocoded crashes</div>
+    <div class="chip"><b>34</b> tracked hotspot sites</div>
+    <div class="chip"><b>21</b> matched control pairs</div>
+    <div class="chip"><b>12</b> OSM infrastructure types</div>
+    <div class="chip"><b>2015–2026</b> annual OSM snapshots</div>
+    <div class="chip"><b>12</b> built crash years · 13 ready datasets</div>
+  </div>
+  <div class="foot">
+    <div><strong>N1 Hotspot Lab</strong>Flask application · local, ngrok and Render deployment</div>
+    <div>Document 1.0 · Internal methodology reference</div>
+  </div>
+</div>
+
+<!-- ============================================================ TOC -->
+<section class="doc-section" style="break-before: page; page-break-before: always;">
+  <div class="sec-head"><span class="num">§</span><h2>Contents</h2><span class="sub">The whole system, from upload to research modules and the Compare section</span></div>
+  <div class="toc">
+    <ol>
+      <li><span class="n">1</span><div><b>Executive summary</b><span class="sub">What the project does and how the pieces fit</span></div></li>
+      <li><span class="n">2</span><div><b>System architecture and data flow</b><span class="sub">Components, pipeline, storage, deployment</span></div></li>
+      <li><span class="n">3</span><div><b>Data inputs and sources</b><span class="sub">Crash CSVs, road centreline, OSM, imagery, controls</span></div></li>
+      <li><span class="n">4</span><div><b>Upload and dataset ingestion</b><span class="sub">Year detection, splitting, validation, jobs</span></div></li>
+      <li><span class="n">5</span><div><b>Build engine (hotspot_engine.py)</b><span class="sub">Cleaning, dedupe, snapping, clustering, ranking, outputs</span></div></li>
+      <li><span class="n">6</span><div><b>Satellite land-cover analysis</b><span class="sub">Dated imagery, segmentation model, circle shares, roadside metrics</span></div></li>
+      <li><span class="n">7</span><div><b>Per-year page</b><span class="sub">Live map, satellite map, close-ups, crash log, trends, downloads</span></div></li>
+      <li><span class="n">8</span><div><b>The Compare section</b><span class="sub">Cross-year matching, map, imagery switching, charts, export</span></div></li>
+      <li><span class="n">9</span><div><b>Research suite — overview and shared rules</b><span class="sub">Read-only analysis layer, hub, constants</span></div></li>
+      <li><span class="n">10</span><div><b>Module F1 — Accident-type classification</b><span class="sub">Rule-based classification and raw-value table</span></div></li>
+      <li><span class="n">11</span><div><b>Module F2 — Hotspots vs matched controls</b><span class="sub">Site matching, 53 metrics, paired tests, year views</span></div></li>
+      <li><span class="n">12</span><div><b>Module F3 — Year-by-year hotspot change</b><span class="sub">Site tracking, status rules, tracked-area share</span></div></li>
+      <li><span class="n">13</span><div><b>Module F4 — Infrastructure associations</b><span class="sub">OSM snapshot, distances, thresholds, map, trend</span></div></li>
+      <li><span class="n">14</span><div><b>Annual OSM snapshots 2015–2026</b><span class="sub">Per-year source convention, counts, loader and fallback</span></div></li>
+      <li><span class="n">15</span><div><b>Manual infrastructure annotations</b><span class="sub">Points, lines, areas — stored separately and excluded from statistics</span></div></li>
+      <li><span class="n">16</span><div><b>Statistical methods</b><span class="sub">Wilcoxon, BH-FDR, Mann–Whitney, chi-square, labelling</span></div></li>
+      <li><span class="n">17</span><div><b>Imagery on research maps</b><span class="sub">Dated Esri Wayback releases vs current imagery</span></div></li>
+      <li><span class="n">18</span><div><b>Data quality, limitations and ethics</b><span class="sub">What the numbers can and cannot prove</span></div></li>
+      <li><span class="n">19</span><div><b>Reproducing, testing and deployment</b><span class="sub">Commands, tests, regeneration, public access</span></div></li>
+      <li><span class="n">A</span><div><b>Appendix A — API reference</b><span class="sub">Pages, JSON endpoints, parameters</span></div></li>
+      <li><span class="n">B</span><div><b>Appendix B — Constants, files and glossary</b><span class="sub">Shared constants, project layout, key terms</span></div></li>
+    </ol>
+  </div>
+  <div class="note" style="margin-top:6mm;">
+    <p><strong>How to read this document.</strong> Sections 1–8 describe the core website (upload, build engine, land cover, per-year pages, Compare). Sections 9–15 describe the research suite (hub and modules F1–F4, including the new annual OSM snapshots and manual annotations). Sections 16–19 cover statistics, imagery, limitations, and how to reproduce and test everything. All production figures quoted are from the live store on 26 December 2026.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 1. EXEC -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">1</span><h2>Executive summary</h2><span class="sub">What the project does and how the pieces fit</span></div>
+  <p class="lede">N1 Hotspot Lab turns yearly crash reports into an evidence base about where crashes cluster on the Dhaka–Chattogram Highway, why they may cluster there, and how those clusters change over time. It combines a working upload-and-build website with a read-only research suite and a cross-year Compare section.</p>
+  <div class="grid4">
+    <div class="stat"><div class="v">2015–2026</div><div class="l">12-year study window</div></div>
+    <div class="stat"><div class="v">12 / 12</div><div class="l">built crash years 2015–2026 · 13 ready datasets (incl. duplicate 2020)</div></div>
+    <div class="stat"><div class="v">88</div><div class="l">automated unit &amp; production-data tests</div></div>
+    <div class="stat"><div class="v">12</div><div class="l">OSM infrastructure layer types on every research map</div></div>
+  </div>
+  <h3>The three layers of the application</h3>
+  <div class="module-band"><div class="badge">A</div><div><h4>Core workspace — upload, build, explore</h4><p>Upload one or more crash CSVs. The Flask app detects years, splits multi-year files, runs the build engine in a background job, stores outputs under <code>data/datasets/&lt;id&gt;/outputs/</code>, and serves a per-year page with live map, satellite map, close-ups, crash log, trends and downloads. A Compare page puts selected years on one map and matches their top hotspots across years.</p></div></div>
+  <div class="module-band"><div class="badge t">B</div><div><h4>Research suite — hub + four read-only modules (F1–F4)</h4><p>Computed on request from the built datasets and research snapshots under <code>data/research/</code>: F1 accident-type classification, F2 hotspots vs matched non-hotspot controls, F3 year-by-year hotspot change and ranking, F4 accident-type and road-infrastructure associations. Nothing in the research layer modifies stored datasets, raw values or the OSM snapshot.</p></div></div>
+  <div class="module-band"><div class="badge a">C</div><div><h4>Reference layers — dated imagery, annual OSM snapshots, manual annotations</h4><p>Every research map draws 12 OSM infrastructure layers with real geometry and dated Esri Wayback imagery for its selected year. OSM infrastructure now has its own snapshot for each year 2015–2026 (2026 is the base snapshot; 2015–2025 are built from Geofabrik extracts dated the following 1 January). User-added manual infrastructure is stored separately and excluded from every statistic.</p></div></div>
+  <h3>Module map</h3>
+  <table class="small-table">
+    <thead><tr><th>Layer</th><th>Page</th><th>API</th><th>What it answers</th></tr></thead>
+    <tbody>
+      <tr><th>Core</th><td><code>/</code></td><td><code>/api/datasets</code></td><td>Which years are built and what are their headline totals?</td></tr>
+      <tr><th>Core</th><td><code>/upload</code></td><td><code>POST /api/upload</code>, <code>POST /api/sample</code></td><td>How do I add a new year or rebuild an existing one?</td></tr>
+      <tr><th>Core</th><td><code>/year/&lt;id&gt;</code></td><td><code>/api/datasets/&lt;id&gt;/events</code></td><td>What are this year's hotspots, maps, crash log and trends?</td></tr>
+      <tr><th>Core</th><td><code>/compare</code></td><td><code>/api/compare</code>, <code>/api/compare/export</code></td><td>Which hotspots recur across selected years, and how do yearly totals compare?</td></tr>
+      <tr><th>Research</th><td><code>/research</code></td><td><code>/api/research/overview</code></td><td>What data coverage, sources and rules define the research window?</td></tr>
+      <tr><th>F1</th><td><code>/research/accident-types</code></td><td><code>/api/research/accident-types</code></td><td>What crash mechanisms appear in the raw accident-type text?</td></tr>
+      <tr><th>F2</th><td><code>/research/hotspots-vs-controls</code></td><td><code>/api/research/hotspots-vs-controls</code></td><td>How do hotspots differ from matched non-hotspot N1 locations?</td></tr>
+      <tr><th>F3</th><td><code>/research/hotspot-trends</code></td><td><code>/api/research/hotspot-trends</code></td><td>Which sites persist, emerge, decline or disappear across years?</td></tr>
+      <tr><th>F4</th><td><code>/research/infrastructure</code></td><td><code>/api/research/infrastructure</code>, <code>/api/research/manual-infrastructure</code></td><td>Are crashes near mapped road infrastructure, and by how much?</td></tr>
+    </tbody>
+  </table>
+  <div class="warn"><p><strong>Central honesty rule.</strong> Every model here is observational and spatial. Hotspots are clusters of reported crashes; proximity to a market, bridge or school is a <em>straight-line association</em>, never proof of causation. All 12 study years 2015–2026 have built crash data in the live store (with one repeated 2020 upload deduped out of research); any year missing from a store or any absent snapshot file is shown explicitly and never estimated or interpolated, and that gap/fallback behaviour remains covered by synthetic tests.</p></div>
+</section>
+
+<!-- ============================================================ 2. ARCH -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">2</span><h2>System architecture and data flow</h2><span class="sub">Components, pipeline, storage and deployment</span></div>
+  <p class="lede">The project is a single Flask application with no database server. A plain JSON store indexes datasets; files live under <code>data/</code>; heavy lifting is done by Python modules called in-process or in a single background worker.</p>
+  <h3>2.1 Components</h3>
+  <table class="small-table">
+    <thead><tr><th style="width:36mm">File</th><th>Role</th></tr></thead>
+    <tbody>
+      <tr><th><code>app.py</code></th><td>Flask app: dataset store, upload/rebuild/delete, job queue, per-year page, Compare page and payload, Compare CSV export, events API, file serving, error handling. Binds to <code>127.0.0.1:5005</code> by default.</td></tr>
+      <tr><th><code>hotspot_engine.py</code></th><td>Refactored <code>build_hotspots()</code>: CSV cleaning, dedupe, optional snap-to-N1, DBSCAN / sliding-window clustering, severity ranking, circle radius, severity column, hold-out test, overview &amp; close-up maps, KML, standalone Leaflet street map, previews, <code>build.json</code>.</td></tr>
+      <tr><th><code>historical_imagery.py</code></th><td>Maps a single-year dataset to the newest Esri World Imagery Wayback release for that year and checks tile coverage before use; falls back to the previous release or current imagery.</td></tr>
+      <tr><th><code>satellite_segmentation.py</code></th><td>Optional OpenEarthMap land-cover model (Mask2Former satellite checkpoint); crops each hotspot circle, tiles inference, reports class shares and roadside metrics; graceful “unavailable” status if packages or weights are missing.</td></tr>
+      <tr><th><code>github_store.py</code></th><td>Optional backup/restore of dataset zips and index into a GitHub Release (<code>n1-data</code>), used on Render or shared deployments.</td></tr>
+      <tr><th><code>research_analysis.py</code></th><td>All research logic: event preparation, shared spatial constants, accident-type classifier, hotspot-site clustering and stable IDs, status rules, imagery descriptors, per-year OSM snapshot loader, F1–F4 payload builders, hub payload, statistics helpers.</td></tr>
+      <tr><th><code>research_routes.py</code></th><td>Registers the five research pages and the <code>/api/research/*</code> endpoints, plus the writable manual-infrastructure API. Read-only over datasets.</td></tr>
+      <tr><th><code>research_manual_infra.py</code></th><td>Separate JSON store for user-drawn point/line/area infrastructure annotations (validation, CRUD, geometry anchors). Never merged into OSM counts or statistics.</td></tr>
+      <tr><th><code>research_osm_fetch.py</code></th><td>Scans an OSM PBF (Geofabrik Bangladesh extract) with Pyosmium, filters the N1 corridor, classifies 12 infrastructure types plus 2 context layers, deduplicates physical features, and writes a schema-2 snapshot with provenance. Supports <code>--pbf</code> and <code>--out</code> for annual snapshots.</td></tr>
+      <tr><th><code>research_build_controls.py</code></th><td>Builds the fixed matched-control snapshot (<code>control_sites.json</code>): samples N1 centreline candidates, matches on district/section/setting, verifies with Nominatim, computes land cover.</td></tr>
+      <tr><th><code>templates/</code> &amp; <code>static/</code></th><td>Jinja pages and assets: overview, upload, year, compare, four research pages, hub; JS modules for each page; shared CSS design tokens and Leaflet/Chart.js includes.</td></tr>
+      <tr><th><code>tests/test_research.py</code></th><td>88 unittest tests covering classifier rules, clustering/site IDs, status rules, imagery, per-year OSM snapshot loading and fallback, duplicate-year hotspot dedupe, synthetic gap scenarios (<code>GapScenarioTests</code>), OSM dedupe rules, controls, F1–F4 payloads and filters, routes/contracts, manual store and API.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 End-to-end data flow</h3>
+  <div class="flow">
+    <div class="step"><span class="sn">01</span><b>Upload</b><span>CSV(s) → year detection → split → validation of coordinates</span></div>
+    <div class="step"><span class="sn">02</span><b>Job queue</b><span>One build at a time; progress written for the page</span></div>
+    <div class="step alt"><span class="sn">03</span><b>Build</b><span>Clean, dedupe, snap, cluster, rank, map, KML, land cover</span></div>
+    <div class="step alt"><span class="sn">04</span><b>Store</b><span><code>outputs/</code> + <code>build.json</code> indexed in <code>datasets.json</code></span></div>
+    <div class="step alt2"><span class="sn">05</span><b>Serve</b><span>Per-year page, archive, Compare, research suite</span></div>
+  </div>
+  <p>Each build is keyed by a dataset id such as <code>2019-0281b4</code> or <code>2026-2df2a3</code> (a repeated upload gets a suffix, e.g. <code>2020-3-f57b26</code> labelled “2020 (3)”). The dataset index stores label, year range, status, metrics and timestamps. When the app starts or when a research request arrives, <code>research_analysis.get_bundle()</code> rebuilds a cached in-memory bundle from the ready datasets' <code>n1_events_clean.csv</code> and <code>build.json</code>, plus <code>road_cache_N1.json</code> and the research snapshots. A signature over file mtimes/sizes decides when the bundle must be recomputed, so new uploads appear in research pages without a server restart.</p>
+
+  <h3>2.3 Storage layout</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>Runtime data (<code>data/</code>, git-ignored)</h4>
+      <pre><code>data/
+├── datasets.json          # index of all datasets
+├── datasets/&lt;id&gt;/
+│   ├── source.csv         # original upload
+│   └── outputs/           # ranked CSV, clean CSV, PNGs, KML,
+│                          # street map HTML, build.json, web/
+├── research/
+│   ├── infrastructure_osm.json        # base / 2026 snapshot
+│   ├── infrastructure_osm_2015.json   # annual snapshots
+│   ├── … infrastructure_osm_2025.json
+│   ├── control_sites.json              # fixed controls snapshot
+│   ├── manual_infrastructure.json      # user annotations
+│   └── caches/                         # geocode / land cover caches
+├── tile_cache/            # downloaded Esri tiles
+├── tmp/                   # transient uploads
+└── app.log</code></pre>
+    </div>
+    <div class="card">
+      <h4>Repository (source of truth for code)</h4>
+      <p>Repository: <code>kazi343534/n1-hotspot-lab</code>, branch <code>main</code>. Code, templates, JS/CSS, <code>road_cache_N1.json</code>, sample CSVs and tests are versioned. The <code>data/</code> folder is excluded by <code>.gitignore</code>; generated data is restored/saved via the <code>n1-data</code> GitHub Release when GitHub storage is enabled, or built locally otherwise.</p>
+      <p><strong>Path flexibility:</strong> every path is relative to the project folder, and <code>N1_DATA_DIR</code> can relocate <code>data/</code> (e.g. to a mounted disk).</p>
+      <h4>Environment variables (main)</h4>
+      <ul>
+        <li><code>GITHUB_REPO</code>, <code>GITHUB_TOKEN</code>, <code>GITHUB_DATA_TAG</code></li>
+        <li><code>N1_GITHUB_RESTORE</code>, <code>N1_GITHUB_BACKUP</code></li>
+        <li><code>N1_DATA_DIR</code>, <code>N1_SEGMENTATION_MODEL</code>, <code>N1_SEGMENTATION_DEVICE</code></li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>2.4 Deployment modes</h3>
+  <table class="small-table">
+    <thead><tr><th>Mode</th><th>How</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><th>Local</th><td><code>./run.sh</code> or <code>../n1env/bin/python3 app.py --no-browser</code></td><td>Flask on <code>127.0.0.1:5005</code>; works offline except CDN-based charts/maps and live imagery.</td></tr>
+      <tr><th>Public link (ngrok)</th><td><code>./run_public.sh</code> or <code>ngrok http 5005</code></td><td>Tunnel to the local app; optional basic auth (<code>NGROK_BASIC_AUTH</code>) and reserved domain. The live tunnel used for review runs with basic auth.</td></tr>
+      <tr><th>Online (Render)</th><td><code>render.yaml</code> blueprint, free plan</td><td>Restores datasets from GitHub Release on first boot, saves changes back; free instance sleeps after 15 min.</td></tr>
+      <tr><th>GitHub storage</th><td><code>github_store.py seed|restore</code></td><td>One <code>dataset-&lt;id&gt;.zip</code> per dataset and rotating <code>index-*.json</code> files. A new index is uploaded before old copies are pruned, so an interrupted save cannot point at a missing zip.</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><p><strong>Read-only research guarantee.</strong> The research suite never writes to <code>datasets.json</code>, a dataset folder, an output CSV, an original field or an OSM snapshot. The only writable research file is <code>manual_infrastructure.json</code>, which is stored and analysed separately and carries <code>included_in_statistics: false</code> on every record and API response.</p></div>
+</section>
+
+<!-- ============================================================ 3. INPUTS -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">3</span><h2>Data inputs and sources</h2><span class="sub">Crash reports, road centreline, OSM, imagery, controls, annotations</span></div>
+  <h3>3.1 Crash report CSVs</h3>
+  <p>Each upload is a CSV with one crash per row. Column names are matched case- and spacing-insensitively, with common aliases. Coordinates are mandatory; everything else improves what the build can compute.</p>
+  <table class="small-table">
+    <thead><tr><th>Column (aliases)</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><th><code>latitude</code>, <code>longitude</code> (<code>lat</code>, <code>lon</code>, <code>lng</code>)</th><td>Required. Decimal degrees. Rows without usable coordinates are dropped and counted in the build report.</td></tr>
+      <tr><td><code>accident_date</code> / <code>date</code> / <code>timestamp</code></td><td>Year detection, splitting multi-year files, monthly trend, time features, hold-out check.</td></tr>
+      <tr><td><code>accident_time</code> / <code>time</code></td><td>24-hour profile and night-share calculation.</td></tr>
+      <tr><td><code>death_count</code> / <code>deaths</code> / <code>killed</code></td><td>Severity score (<code>deaths × 3 + injuries</code>).</td></tr>
+      <tr><td><code>injury_count</code> / <code>injuries</code> / <code>injured</code></td><td>Severity score and trend charts.</td></tr>
+      <tr><td><code>village_area</code> / <code>place</code> / <code>location</code></td><td>Hotspot naming and place labels.</td></tr>
+      <tr><td><code>district</code>, <code>police_station</code>, <code>vehicle_type</code>, <code>accident_type</code></td><td>Summaries, filters, F1 classification, F2/F3/F4 breakdowns.</td></tr>
+      <tr><td><code>source_url</code></td><td>Links in the crash log and KML.</td></tr>
+      <tr><td><code>snap_distance_m</code></td><td>Distance moved when snapping; points above the threshold are flagged “needs checking”.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Production crash stock (26 Dec 2026):</strong> 13 ready datasets cover all 12 years 2015–2026; a repeated upload of 2020 sits alongside the first as <code>2020-3-f57b26</code> (label “2020 (3)”) next to <code>2020-f50352</code>. The 13 source files hold 1,813 rows; each build's cleaning/dedupe produces 1,734 built crash records (for example 2023 164→150, 2025 307→286, 2026 366→353). Cross-dataset event dedupe (keep-first in ready order) removes the 57 rows of the duplicate 2020 upload, and <code>_dedupe_hotspot_rows()</code> drops any later-dataset hotspot row within 1 km of an already-kept row for the same calendar year. Research therefore uses <strong>1,677 crash records</strong>: the duplicate 2020 dataset contributes 0 events and 0 hotspot rows, while Compare still lists it as its own dataset. 50 of the 1,677 records have untrusted geocodes and are excluded from all spatial calculations, leaving <strong>1,627 trusted geocoded crashes</strong>. The 2026 dataset is <code>2026-2df2a3</code> (label “2026”): 353 crashes, 346 trusted spatial rows (7 untrusted), 477 deaths and 821 injuries, built with dated Wayback release 12718 (2026-12-17).</p>
+
+  <h3>3.2 N1 road centreline</h3>
+  <p><code>road_cache_N1.json</code> is a cached OpenStreetMap polyline of the N1 highway. It supports three things: optional snapping of crash points to the N1 centreline (default off; maximum snap distance 1500 m), the <strong>road-geometry metrics</strong> in F2 (distance to centreline, local curvature/bearing change, N1 length within 2 km), and candidate sampling for matched controls. Because it is cached, snapping and geometry work offline.</p>
+
+  <h3>3.3 OpenStreetMap infrastructure snapshots</h3>
+  <p>A schema-2 snapshot is a JSON file built from a Geofabrik Bangladesh PBF extract. Each snapshot contains:</p>
+  <ul>
+    <li><strong>features</strong> — deduplicated physical features of 12 infrastructure types with real geometry (point, line, polygon, multipart) and clickable metadata (name, OSM element IDs, tags, alternative names, geometry summary);</li>
+    <li><strong>context points</strong> — residential areas and place/town points (not counted as infrastructure) used only for the urban/rural proxy;</li>
+    <li><strong>counts</strong> — mapped counts per type (<code>counts_by_type</code>) and raw pre-dedupe counts (<code>raw_counts_by_type</code>), plus total counts;</li>
+    <li><strong>provenance</strong> — PBF filename, size, SHA-256, OSM base timestamp where available, replication sequence, generator, fetch time, parse seconds, licence (ODbL 1.0, © OpenStreetMap contributors);</li>
+    <li><strong>dedupe</strong> — per-type raw/physical/removed counts and the merge rules with thresholds.</li>
+  </ul>
+  <p>The <strong>base snapshot</strong> (<code>data/research/infrastructure_osm.json</code>) is the current 2026 snapshot: 2,980 physical features from 4,187 raw mapped elements (1,207 merged/removed), comprising <strong>2,531 features across the 12 infrastructure types</strong> plus 449 context points (437 residential areas, 12 place/town points). <strong>Annual snapshots</strong> <code>infrastructure_osm_2015.json</code> … <code>infrastructure_osm_2025.json</code> give each year its own historical OSM state — see §14 for the convention, counts and loader behaviour.</p>
+
+  <h3>3.4 Satellite imagery</h3>
+  <ul>
+    <li><strong>Dated Esri World Imagery Wayback</strong> for built years: tile URL <code>https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}</code>, max native zoom 17. Releases are recorded in each build's <code>build.json</code>: 2015 → 28163 (2015-12-16), 2016 → 18966 (2016-12-20), 2017 → 25521 (2017-11-16), 2018 → 23448 (2018-12-14), 2019 → 4756 (2019-12-12), 2020 → 29260 (2020-12-16), 2021 → 26120 (2021-12-21), 2022 → 45134 (2022-12-14), 2023 → 56102 (2023-12-07), 2024 → 16453 (2024-12-12), 2025 → 13192 (2025-12-18), 2026 → 12718 (2026-12-17). All 13 ready datasets (2020 twice) carry <code>imagery.status = ok</code>.</li>
+    <li><strong>Current Esri World Imagery</strong> for the all-years view and as the explicit fallback when a build recorded no historical release or a requested year has no built dataset.</li>
+    <li>Tile downloads for overview/close-up PNGs are cached under <code>data/tile_cache/</code>.</li>
+  </ul>
+
+  <h3>3.5 Controls and manual annotations</h3>
+  <p><code>data/research/control_sites.json</code> is a fixed snapshot built when 24 hotspot sites existed: the 21 paired sites (<code>S01</code>–<code>S05</code>, <code>S07</code>–<code>S22</code>) plus unmatched <code>S06</code>, with 21 control locations <code>C01</code>–<code>C21</code> (see §11). Newer-only sites <code>S23</code>–<code>S34</code> post-date this snapshot and stay unmatched. <code>data/research/manual_infrastructure.json</code> is the separate user-annotation store for infrastructure OSM does not map (see §15). Both live under <code>data/research/</code>, are runtime data (not committed), and are loaded by the research bundle.</p>
+</section>
+
+<!-- ============================================================ 4. UPLOAD -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">4</span><h2>Upload and dataset ingestion</h2><span class="sub">From a dropped CSV to a queued build</span></div>
+  <p class="lede">The Upload page is the only way new crash data enters the archive. It accepts one file or several, detects the years inside each file, and can split a multi-year file into one dataset per year.</p>
+  <h3>4.1 What happens on upload</h3>
+  <ol>
+    <li><strong>Receive &amp; validate.</strong> <code>POST /api/upload</code> accepts multipart CSV files up to 40 MB per request. The raw file is kept under <code>data/datasets/&lt;id&gt;/source.csv</code>. A CSV must expose coordinate columns; otherwise it is rejected with a clear message and nothing is queued.</li>
+    <li><strong>Detect years.</strong> The date column is parsed; the page shows the detected year span. When a file covers several years and “split by year” is chosen, one dataset is created per year with only that year's rows.</li>
+    <li><strong>Choose build options.</strong> The form mirrors the engine defaults (method, radius, min crashes, top N, death weight, severity model, circle sizes, snap distance, land cover on/off, etc.). The advanced panel exposes the auto-method decision, placeholder-time handling, <code>only_n1</code> road filter and duplicate merging.</li>
+    <li><strong>Queue job.</strong> A single background worker runs builds one at a time. <code>GET /api/jobs/&lt;job_id&gt;</code> reports percent and status message, so the upload page shows live progress without blocking the request.</li>
+    <li><strong>Build &amp; register.</strong> When the build finishes, the dataset is marked ready in <code>datasets.json</code> with label, years, metrics and timestamp. If GitHub storage is enabled, the dataset zip and a new index are uploaded to the release.</li>
+  </ol>
+  <h3>4.2 Dataset lifecycle</h3>
+  <table class="small-table">
+    <thead><tr><th>Action</th><th>Endpoint</th><th>Behaviour</th></tr></thead>
+    <tbody>
+      <tr><td>List / read</td><td><code>GET /api/datasets</code>, <code>GET /api/datasets/&lt;id&gt;</code></td><td>Archive cards with metrics, status, year range, thumbnail, build report.</td></tr>
+      <tr><td>Rename</td><td><code>PATCH /api/datasets/&lt;id&gt;</code></td><td>Changes the display label only; years and outputs are untouched.</td></tr>
+      <tr><td>Rebuild</td><td><code>POST /api/datasets/&lt;id&gt;/rebuild</code></td><td>Re-runs the engine on the same <code>source.csv</code> with new settings (e.g. turn land cover on/off).</td></tr>
+      <tr><td>Delete</td><td><code>DELETE /api/datasets/&lt;id&gt;</code></td><td>Removes the source and every generated file, and updates the index.</td></tr>
+      <tr><td>Seed samples</td><td><code>POST /api/sample</code></td><td>Seeds the five sample years 2015–2019 when the store is empty; they are marked “Sample” and can be deleted or rebuilt.</td></tr>
+      <tr><td>Download</td><td><code>GET /api/datasets/&lt;id&gt;/download.zip</code></td><td>ZIP of source and outputs.</td></tr>
+      <tr><td>Event log</td><td><code>GET /api/datasets/&lt;id&gt;/events</code></td><td>Searchable/filterable crash rows for the per-year crash-log view.</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><p><strong>Interrupted builds.</strong> A build cannot survive a server restart. On startup, stale jobs are marked with “The build was interrupted when the server stopped. Run it again.” The dataset keeps its last successful outputs if it had one; otherwise the year page explains and offers Rebuild.</p></div>
+  <h3>4.3 Built years in the production store</h3>
+  <table class="small-table">
+    <thead><tr><th>Year</th><th>Dataset</th><th class="num">Crashes (rows)</th><th class="num">Trusted spatial</th><th class="num">Hotspots shown</th><th>Imagery release</th></tr></thead>
+    <tbody>
+      <tr><td>2015</td><td><code>2015-2c4c94</code></td><td class="num">25</td><td class="num">25</td><td class="num">5</td><td>28163 · 2015-12-16</td></tr>
+      <tr><td>2016</td><td><code>2016-7a2a9a</code></td><td class="num">104</td><td class="num">104</td><td class="num">7</td><td>18966 · 2016-12-20</td></tr>
+      <tr><td>2017</td><td><code>2017-9fdbc9</code></td><td class="num">95</td><td class="num">95</td><td class="num">7</td><td>25521 · 2017-11-16</td></tr>
+      <tr><td>2018</td><td><code>2018-a2bbc1</code></td><td class="num">100</td><td class="num">97</td><td class="num">7</td><td>23448 · 2018-12-14</td></tr>
+      <tr><td>2019</td><td><code>2019-0281b4</code></td><td class="num">99</td><td class="num">98</td><td class="num">7</td><td>4756 · 2019-12-12</td></tr>
+      <tr><td>2020</td><td><code>2020-f50352</code></td><td class="num">57</td><td class="num">57</td><td class="num">7</td><td>29260 · 2020-12-16</td></tr>
+      <tr><td>2020 (3)</td><td><code>2020-3-f57b26</code></td><td class="num">57 <small>(0 research)</small></td><td class="num">57 <small>(0)</small></td><td class="num">7 <small>(0)</small></td><td>29260 · 2020-12-16</td></tr>
+      <tr><td>2021</td><td><code>2021-956ce2</code></td><td class="num">92</td><td class="num">72</td><td class="num">7</td><td>26120 · 2021-12-21</td></tr>
+      <tr><td>2022</td><td><code>2022-e58742</code></td><td class="num">122</td><td class="num">110</td><td class="num">7</td><td>45134 · 2022-12-14</td></tr>
+      <tr><td>2023</td><td><code>2023-35b1ff</code></td><td class="num">150</td><td class="num">144</td><td class="num">7</td><td>56102 · 2023-12-07</td></tr>
+      <tr><td>2024</td><td><code>2024-4ffd85</code></td><td class="num">194</td><td class="num">193</td><td class="num">7</td><td>16453 · 2024-12-12</td></tr>
+      <tr><td>2025</td><td><code>2025-b02bd3</code></td><td class="num">286</td><td class="num">286</td><td class="num">7</td><td>13192 · 2025-12-18</td></tr>
+      <tr><td>2026</td><td><code>2026-2df2a3</code></td><td class="num">353</td><td class="num">346</td><td class="num">7</td><td>12718 · 2026-12-17</td></tr>
+    </tbody>
+  </table>
+  <p><small>Built rows sum to 25 + 104 + 95 + 100 + 99 + 57 + 57 + 92 + 122 + 150 + 194 + 286 + 353 = 1,734. Event and hotspot-row dedupe removes the 57 rows of the duplicate 2020 upload (<code>2020-3-f57b26</code>, label “2020 (3)”), leaving <strong>1,677 research records</strong>, of which 1,627 have trusted geocodes and 50 are untrusted (3 in 2018, 1 in 2019, 20 in 2021, 12 in 2022, 6 in 2023, 1 in 2024, 7 in 2026). The duplicate upload still builds 57 crashes / 57 trusted / 7 hotspots and stays visible in Compare, but contributes 0 research events and 0 hotspot rows. Each dataset carries its own dated Wayback release from its <code>build.json</code>.</small></p>
+</section>
+
+<!-- ============================================================ 5. ENGINE -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">5</span><h2>Build engine — <code>hotspot_engine.py</code></h2><span class="sub">Cleaning, dedupe, snapping, clustering, ranking, maps and KML</span></div>
+  <p class="lede">The engine reproduces the original N1 hotspot agent as a library. Its ranked CSV, clean-events CSV, KML and no-tile overview PNG are byte-for-byte identical to the original script on the tested years.</p>
+  <h3>5.1 Default configuration</h3>
+  <table class="small-table">
+    <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Clustering method</td><td><code>auto</code> (<code>dbscan</code> or <code>windows</code>)</td><td>Auto starts with DBSCAN; switches to sliding windows if DBSCAN glues too much of the road into one cluster.</td></tr>
+      <tr><td>DBSCAN gap / window radius</td><td>2 km / 1 km</td><td>Maximum gap between events in a cluster / sliding window radius.</td></tr>
+      <tr><td>Crashes per hotspot</td><td>2</td><td>Minimum events to form a hotspot.</td></tr>
+      <tr><td>Top hotspots</td><td>7</td><td>Ranked hotspots exported and mapped.</td></tr>
+      <tr><td>Severity</td><td>deaths × 3 + injuries</td><td>Ranking score; adjustable via death weight.</td></tr>
+      <tr><td>Maximum snap distance</td><td>1500 m</td><td>Only when snapping to the N1 centreline is enabled.</td></tr>
+      <tr><td>Circle radius</td><td>500–1000 m, scaled by severity</td><td>Hotspot area drawn on maps and used for F3 tracked areas and land cover.</td></tr>
+      <tr><td>Satellite PNGs / close-ups</td><td>on</td><td>Overview map and one close-up per ranked hotspot.</td></tr>
+      <tr><td>Historical imagery</td><td>on for single-year files</td><td>Wayback release checked before use; fallback explicit.</td></tr>
+      <tr><td>Satellite land cover</td><td>on (skipped with notice if missing deps)</td><td>Optional segmentation model per hotspot circle.</td></tr>
+    </tbody>
+  </table>
+  <h3>5.2 Step-by-step pipeline</h3>
+  <div class="grid2">
+    <div class="card"><h4>Step 1 — Read and canonicalise</h4><p>CSV is read with pandas; column names are normalised and aliased to canonical fields. Dates and times are parsed (placeholder times can be ignored). Rows without usable latitude/longitude are dropped and counted. Deaths and injuries become numeric.</p></div>
+    <div class="card"><h4>Step 2 — Dedupe</h4><p>Duplicate crash records (same event) are merged according to the configured rule; the number removed is written to the build report. Merging never invents records; justifications stay visible in <code>build.json</code>.</p></div>
+    <div class="card"><h4>Step 3 — Reliability &amp; optional snapping</h4><p>Geocode reliability flags come from the source (e.g. <code>snap_distance_m</code> above threshold or untrusted flag). Untrusted rows are excluded from spatial work everywhere. If snap-to-N1 is enabled, points move to the cached centreline and the distance moved is recorded.</p></div>
+    <div class="card"><h4>Step 4 — Clustering</h4><p><strong>DBSCAN</strong> groups crashes whose gap is within the DBSCAN radius. <strong>Sliding windows</strong> cover the corridor with a fixed radius. <code>auto</code> decides per dataset: if the largest DBSCAN cluster holds more than 30% of reliable crashes (and at least 20 crashes) or spans more than 6 km, it switches to windows.</p></div>
+    <div class="card"><h4>Step 5 — Rank, score, radius</h4><p>For each cluster the engine aggregates crashes, deaths, injuries, severity, main place, district, night share and time profile. Clusters are ranked by severity (tie-break crashes), top N kept, and a true-radius circle is computed (500–1000 m scaled by severity).</p></div>
+    <div class="card"><h4>Step 6 — Maps and exports</h4><p>Overview PNG and per-hotspot close-up PNGs are rendered from cached satellite tiles with circles, numbers and scale bar. The engine writes the ranked CSV, clean events CSV, KML (placemarks with circles and source links), standalone Leaflet street-map HTML, and web previews/thumbnails.</p></div>
+    <div class="card"><h4>Step 7 — Imagery &amp; land cover</h4><p>For a single-year file, <code>historical_imagery.py</code> resolves the newest Wayback release for that year, checks tile coverage for the hotspot crops, and records the chosen release/date (or fallback) in <code>build.json</code>. If enabled, segmentation adds circle shares and roadside metrics.</p></div>
+    <div class="card"><h4>Step 8 — Summarise</h4><p>The engine writes <code>build.json</code>: config, summary (rows, duplicates, reliable points, method, hold-out score), metrics, hotspots with land cover, imagery descriptor, outputs manifest. The web app stores it with the dataset index entry.</p></div>
+  </div>
+  <h3>5.3 Outputs written per build</h3>
+  <pre><code>data/datasets/&lt;id&gt;/outputs/
+├── n1_hotspots_ranked.csv        # ranked hotspots with metrics
+├── n1_events_clean.csv           # cleaned, classified crash rows (research input)
+├── n1_hotspot_map.png            # overview map
+├── n1_hotspot_1.png … N.png      # close-ups (if enabled)
+├── n1_hotspot_1_segment_source.jpg …   # tight satellite crop fed to the model
+├── n1_hotspot_1_satellite.jpg …        # circle-scoped satellite view
+├── n1_hotspot_1_segmentation.png …     # coloured land-cover overlay (circle only)
+├── n1_landcover_summary.csv      # per-hotspot circle shares &amp; metrics
+├── n1_landcover_chart.png        # stacked-bar chart
+├── n1_hotspot_streetmap.html     # standalone Leaflet map (dated base layer)
+├── n1_hotspots.kml
+├── web/                          # website previews / thumbnails
+└── build.json                    # full JSON result</code></pre>
+</section>
+
+<!-- ============================================================ 6. LANDCOVER -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">6</span><h2>Satellite land-cover analysis</h2><span class="sub">Optional model; dated imagery; circle-scoped shares</span></div>
+  <p class="lede">The segmentation step is the model part of the original <code>Accident_Hotspot_Colab.ipynb</code>. It labels each pixel of a tight satellite crop with a pretrained OpenEarthMap model, then clips measurements to the true hotspot circle.</p>
+  <h3>6.1 Method</h3>
+  <ol>
+    <li><strong>Choose imagery.</strong> For a single-year build, the newest Esri Wayback release for that year is resolved and every tile under every hotspot crop is checked. If a tile is missing, the previous release is tried, then current imagery; the choice and date are recorded. Multi-year or undated files use current imagery because no single historical date fits them. Controls are segmented once on the matched hotspot's latest circle radius and imagery year (<code>research_build_controls.py</code>).</li>
+    <li><strong>Crop.</strong> A tight, pin-free crop at 2.5× the hotspot radius, fetched at zoom 17 (about 1.1 m/px on the N1 corridor) before any pins, circles or scale bar are drawn.</li>
+    <li><strong>Infer.</strong> The preferred checkpoint is <code>Firework2026/mask2former-satellite</code> (fallbacks configurable). Images are processed in 1024 px tiles so the circle is not squeezed down; <code>N1_SEGMENTATION_MAX_SIDE</code> (default 2048) caps the long side. The model loads once per build.</li>
+    <li><strong>Clip &amp; measure.</strong> Colours, shares and roadside metrics are clipped to the true hotspot circle; pixels outside are dimmed and excluded from shares.</li>
+    <li><strong>Report.</strong> Nine shares: road, building, water, tree, grass/rangeland, bare land, cropland, paved/other developed, other/background. Plus roadside metrics: share of road pixels within 10 m of water, share within 10 m of buildings, number of water bodies ≥ 100 m² and the largest one, road area in m², and crop resolution in m/px.</li>
+  </ol>
+  <h3>6.2 Configuration and graceful degradation</h3>
+  <table class="small-table">
+    <thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>N1_SEGMENTATION_MODEL</code></td><td><code>Firework2026/mask2former-satellite</code></td><td>Preferred Hugging Face repo; comma-separated fallbacks allowed.</td></tr>
+      <tr><td><code>N1_SEGMENTATION_DEVICE</code></td><td><code>auto</code></td><td><code>auto</code>, <code>cpu</code>, <code>mps</code> or <code>cuda</code>.</td></tr>
+      <tr><td><code>N1_SEGMENTATION_MAX_SIDE</code></td><td><code>2048</code></td><td>Longest side fed to the model.</td></tr>
+      <tr><td><code>N1_SEGMENTATION_TILE</code></td><td><code>1024</code></td><td>Inference tile size.</td></tr>
+      <tr><td><code>N1_SEGMENTATION_THREADS</code></td><td>up to 4</td><td>CPU threads.</td></tr>
+      <tr><td><code>N1_SEGMENTATION_ALPHA</code></td><td><code>0.5</code></td><td>Overlay opacity.</td></tr>
+    </tbody>
+  </table>
+  <div class="warn"><p><strong>Limits, carried into every interpretation.</strong> Land cover is <em>model-inferred</em> from a checkpoint trained on other regions — not a road-engineering survey. Check the overlay before treating a share as a cause. U-turns and foot overbridges are not detected. If <code>torch</code>/<code>transformers</code> are missing or weights cannot be downloaded, the build still succeeds and the gallery shows a status card with “Rebuild with land cover”.</p></div>
+</section>
+
+<!-- ============================================================ 7. YEAR PAGE -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">7</span><h2>Per-year page</h2><span class="sub">Six views for every built dataset</span></div>
+  <p class="lede">Opening a dataset (<code>/year/&lt;id&gt;</code>) shows its build as a compact report: map, imagery, hotspot tables, crash log, trends and every download. Rebuild and Delete sit on the same page.</p>
+  <div class="grid2">
+    <div class="card"><h4>Live map</h4><p>The standalone Leaflet map embedded in an iframe with cache-busting <code>?v=</code>. Hotspot circles use their true radius; clicking a point gives details. The satellite base is the dated Esri Wayback release recorded in this build's <code>build.json</code> (2026 → release 12718, 2026-12-17), with a visible badge and note giving the release, date and zoom caveat. A build with no historical release falls back to current Esri imagery and says so. Circle and point symbols stay the same across years so the dated base map is what changes.</p></div>
+    <div class="card"><h4>Satellite map</h4><p>The overview PNG plus the build report: rows received, duplicates removed, reliable points, cluster method chosen, hold-out score, image property metadata and build timing.</p></div>
+    <div class="card"><h4>Hotspot close-ups</h4><p>One satellite image per ranked hotspot with a full-size PNG download. With land cover on, a <strong>Close-up / Land cover</strong> switch shows the model overlay, nine class shares, roadside metrics, and PNG/JPEG/CSV downloads. Without the optional packages, a status card explains what is missing and offers a rebuild.</p></div>
+    <div class="card"><h4>Crash log</h4><p>Searchable, sortable table of the cleaned events, filterable by hotspot and by location reliability (“trusted” vs “needs checking”), with CSV export. Every original field is kept alongside derived fields.</p></div>
+    <div class="card"><h4>Trends</h4><p>Monthly crashes and deaths, 24-hour profile, night share, vehicle types, accident types and district breakdowns — the descriptive time picture for that year.</p></div>
+    <div class="card"><h4>Downloads</h4><p>KML, ranked CSV, clean-events CSV, standalone HTML map, overview PNG, close-ups, original source CSV, and a ZIP of everything.</p></div>
+  </div>
+  <h3>Dataset actions</h3>
+  <p><strong>Rebuild</strong> re-runs the engine on the same source with new settings (for example toggling land cover). <strong>Delete</strong> removes the source and generated files. <strong>Rename</strong> changes only the label. Every built dataset immediately becomes visible to the archive card on the home page, the Compare selector and all research modules through the shared bundle.</p>
+</section>
+
+<!-- ============================================================ 8. COMPARE -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">8</span><h2>The Compare section</h2><span class="sub">Cross-year matching, map, dated imagery, charts, export</span></div>
+  <p class="lede">Compare puts the selected years on one map and one table. It asks a simple question — <em>do the top hotspots of different years line up at the same places?</em> — and answers it with greedy spatial matching plus per-year dated base imagery.</p>
+
+  <h3>8.1 Entry points and inputs</h3>
+  <table class="small-table">
+    <thead><tr><th>Item</th><th>Detail</th></tr></thead>
+    <tbody>
+      <tr><th>Page</th><td><code>/compare</code> — optional query <code>?ids=&lt;id1&gt;,&lt;id2&gt;,...</code> preselects datasets.</td></tr>
+      <tr><th>JSON payload</th><td><code>GET /api/compare?ids=…&amp;match_km=2</code>. <code>match_km</code> is clamped to 0.2–20 km (default 2 km). Without ids the request uses every ready dataset.</td></tr>
+      <tr><th>CSV export</th><td><code>GET /api/compare/export?ids=…&amp;match_km=…</code> — the match table as a downloadable CSV.</td></tr>
+      <tr><th>Inputs</th><td>Ready datasets only (status ready). Each contributes its <code>build.json</code> metrics, hotspots and its own imagery descriptor. Datasets are sorted by <code>year_start</code>, then <code>year_end</code>, then label, so year order is stable regardless of selection order.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>8.2 How cross-year matching works</h3>
+  <p>Every hotspot of every selected dataset becomes a point candidate with its rank, location, radius, crashes, deaths, injuries, severity, main place, district, night share and year index. Candidates are sorted by <strong>severity descending, then crashes descending</strong>. Groups are built greedily:</p>
+  <div class="formula">for each candidate p in (severity, crashes) order:
+    find the nearest existing group g such that:
+        g has no member from p's dataset        # at most one hotspot per year per group
+        haversine(p, g.centroid) ≤ match_km     # match radius
+    if found:  add p to g; update centroid by crash-weighted mean
+    else:      start a new group with p
+
+final order: years_seen desc, total_severity desc, total_crashes desc</div>
+  <ul>
+    <li><strong>Distance:</strong> great-circle (haversine) kilometres between hotspot points.</li>
+    <li><strong>Centroid update:</strong> when a candidate joins a group, the group's location moves to the crash-weighted mean of its members' coordinates: <code>lat = Σ(lat_i·crashes_i) / Σ crashes_i</code> (same for longitude).</li>
+    <li><strong>Name:</strong> the most common <code>main_place</code> among the group's members. <strong>District:</strong> from the latest-year member (if any).</li>
+    <li><strong>Totals:</strong> per group, total crashes, deaths, injuries and severity are sums over members. <code>years_seen</code> is the number of datasets represented. A group is <em>recurring</em> when <code>years_seen ≥ 2</code>.</li>
+    <li><strong>Matching is a comparison aid, not a statistical identity test.</strong> Greedy matching depends on radius order; a hotspot can only belong to one group per year, and only top-ranked exported hotspots are compared.</li>
+  </ul>
+
+  <h3>8.3 What the Compare page shows</h3>
+  <div class="grid2">
+    <div class="card"><h4>Yearly totals and grouped chart</h4><p>For each selected year: crashes, deaths, injuries, severity and number of hotspots. Bars are colour-keyed to the same year palette used on the map and table.</p></div>
+    <div class="card"><h4>Recurring-hotspot map</h4><p>Leaflet map with all selected years' hotspots drawn with their true radius and year colour; recurring groups show a match indicator. Circles, numbers and year colours stay fixed when the base imagery changes, so year-to-year change can be inspected by switching the dated imagery beneath them.</p></div>
+    <div class="card"><h4>Match table</h4><p>One row per matched group: name, district, lat/lon, years seen, totals (crashes, deaths, injuries, severity) and a per-year breakdown showing that year's rank, crashes, deaths, severity and radius. A recurring flag marks groups with two or more years.</p></div>
+    <div class="card"><h4>Per-year leaderboards</h4><p>Each selected year's ranked hotspot list (rank, place, crashes, deaths, injuries, severity) for quick side-by-side reading; clicking a year opens its full page.</p></div>
+    <div class="card"><h4>CSV export</h4><p>Downloads the comparison as CSV so the table can be archived or placed in a report.</p></div>
+    <div class="card"><h4>Empty/overlap handling</h4><p>If no built dataset is selected, the page shows “Select at least one built year.” If uploaded datasets overlap in years, totals double-count those years; the page warns that comparison is not a substitute for de-duplicated yearly data. The live store contains exactly such a pair: <code>2020-f50352</code> (“2020”) and the repeated upload <code>2020-3-f57b26</code> (“2020 (3)”). Compare lists each dataset separately and shows the warning (<code>templates/compare.html</code>); the research suite dedupes duplicate-year events and hotspot rows instead (see §12 and §18).</p></div>
+  </div>
+
+  <h3>8.4 Base imagery on the Compare map</h3>
+  <ul>
+    <li><strong>Default base map:</strong> the dated Esri Wayback release recorded in the latest selected dataset's <code>build.json</code>. With one selected year, that year's own release; the live store carries a dated release for all 12 years: 2015 <code>28163</code>, 2016 <code>18966</code>, 2017 <code>25521</code>, 2018 <code>23448</code>, 2019 <code>4756</code>, 2020 <code>29260</code>, 2021 <code>26120</code>, 2022 <code>45134</code>, 2023 <code>56102</code>, 2024 <code>16453</code>, 2025 <code>13192</code>, 2026 <code>12718</code> (2026-12-17; dates in §17.1).</li>
+    <li><strong>Year chips above the map</strong> switch the base imagery <em>client-side</em> between the selected years — no API reload, no overlay replacement, and no reset of zoom or centre. The Compare map deliberately has <strong>no current-satellite option</strong>; every view is one selected year's dated release.</li>
+    <li><strong>Fit view</strong> zooms back to all selected hotspot areas. The map fits all selected hotspots on first render and stays where the user zooms/pans through later changes.</li>
+    <li><strong>Legend footer and imagery note</strong> name the active release and date, explain that Esri Wayback reuses unchanged tiles (so nearby years can look identical at low zoom — zoom in for the latest detail a release actually has), and state that the OSM base is not part of Compare's imagery switching.</li>
+    <li><strong>Payload support:</strong> every dataset entry in <code>/api/compare</code> carries its own <code>imagery</code> descriptor (kind, release, date, tile URL, source, note) so the client can switch base layers without another request. Tile URL: <code>https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}</code>.</li>
+  </ul>
+
+  <h3>8.5 Compare response shape</h3>
+  <table class="small-table">
+    <thead><tr><th>Field</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td><code>datasets[]</code></td><td><code>id</code>, <code>label</code>, <code>year_start</code>, <code>year_end</code>, <code>palette_index</code>, <code>color</code>, <code>metrics</code>, <code>hotspots</code>, <code>method</code>, <code>holdout</code>, <code>built_at</code>, <code>imagery</code>.</td></tr>
+      <tr><td><code>groups[]</code></td><td><code>id</code>, <code>name</code>, <code>district</code>, <code>lat</code>, <code>lon</code>, <code>years_seen</code>, <code>total_crashes</code>, <code>total_deaths</code>, <code>total_injuries</code>, <code>total_severity</code>, <code>members{dataset_id: {rank, crashes, deaths, injuries, severity, radius_m, main_place, night_share}}</code>.</td></tr>
+      <tr><td><code>chart</code></td><td>Labels (dataset labels) plus arrays for crashes, deaths, injuries, severity, hotspots.</td></tr>
+      <tr><td><code>match_km</code>, <code>recurring</code></td><td>Radius actually used and the count of groups seen in at least two years.</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><p><strong>Worked reading (live store, 26 Dec 2026).</strong> With no ids, <code>/api/compare</code> uses all 13 ready datasets in <code>year_start</code> order — labels 2015, 2016, 2017, 2018, 2019, 2020, “2020 (3)”, 2021, 2022, 2023, 2024, 2025, 2026 — and chart crashes 25, 104, 95, 100, 99, 57, 57, 92, 122, 150, 194, 286, 353. With <code>match_km=2</code>, greedy matching yields <strong>29 groups, 16 of them recurring</strong>; the top group is Chandina Bus Stand (Cumilla, <code>years_seen = 9</code>, 53 crashes). Switching base imagery chips walks through each selected dataset's dated release beneath the same circles; the duplicate 2020 pair shares release 29260. Selecting one id per year drops the duplicate and yields 12 datasets.</p></div>
+  <div class="warn"><p><strong>Limits of Compare.</strong> Greedy 1:1 matching across years is a descriptive grouping, not a statistical test; duplicate uploads covering the same year double-count (the live store includes a repeated 2020 upload, so Compare shows 13 rows for 12 calendar years); only the top hotspots of each build take part; and a low <code>match_km</code> can split a large site into several groups. The research module F3 (§12) provides the rigorous year-tracking treatment with fixed 1 km site IDs and deduped hotspot rows.</p></div>
+</section>
+
+<!-- ============================================================ 9. RESEARCH OVERVIEW -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">9</span><h2>Research suite — overview and shared rules</h2><span class="sub">Read-only analysis layer over the built archive</span></div>
+  <p class="lede">Four research modules sit beside the core pages. They are computed on request from each dataset's clean events and build outputs plus the research snapshots, and they never modify the archive.</p>
+  <h3>9.1 Pages and endpoints</h3>
+  <table class="small-table">
+    <thead><tr><th>Page</th><th>API (filters)</th><th>Module</th></tr></thead>
+    <tbody>
+      <tr><td><code>/research</code></td><td><code>/api/research/overview</code></td><td>Coverage &amp; data-quality hub: 12-year catalog, module cards, source status, rules, counts</td></tr>
+      <tr><td><code>/research/accident-types</code></td><td><code>/api/research/accident-types</code> (<code>year</code>, <code>district</code>, <code>category</code>, <code>hotspot</code>)</td><td>F1 — rule-based accident-type classification</td></tr>
+      <tr><td><code>/research/hotspots-vs-controls</code></td><td><code>/api/research/hotspots-vs-controls</code> (<code>district</code>, <code>section</code>, <code>setting</code>)</td><td>F2 — hotspot sites vs matched non-hotspot N1 controls</td></tr>
+      <tr><td><code>/research/hotspot-trends</code></td><td><code>/api/research/hotspot-trends</code> (<code>year</code>, <code>status</code>, <code>district</code>, <code>section</code>, <code>only</code>)</td><td>F3 — year-by-year hotspot change and ranking</td></tr>
+      <tr><td><code>/research/infrastructure</code></td><td><code>/api/research/infrastructure</code> (<code>year</code>, <code>district</code>, <code>category</code>, <code>hotspot</code>, <code>infra</code>, <code>threshold</code>)</td><td>F4 — accident type and road-infrastructure associations</td></tr>
+    </tbody>
+  </table>
+  <p>F4 also exposes a separate writable annotation API: <code>GET</code>/<code>POST /api/research/manual-infrastructure</code> and <code>PATCH</code>/<code>DELETE /api/research/manual-infrastructure/&lt;pin_id&gt;</code> (see §15).</p>
+
+  <h3>9.2 Shared spatial constants</h3>
+  <table class="small-table">
+    <thead><tr><th>Rule</th><th>Value / definition</th></tr></thead>
+    <tbody>
+      <tr><td>Site matching &amp; tracked-area radius</td><td>1 km (F2 sites, F3 sites and their 1 km tracked area)</td></tr>
+      <tr><td>Infrastructure catchments</td><td>250 m, 500 m, 1000 m for F2 feature counts; crash distances at 100, 250, 500, 1000 m in F4</td></tr>
+      <tr><td>Highway sections</td><td>north ≥ 23.25°N; central 22.90–23.25°N; south &lt; 22.90°N</td></tr>
+      <tr><td>Urban/rural OSM proxy</td><td><em>Urban</em> if at least 3 mapped school / market / bus stop / fuel station / commercial-area features lie within 500 m; otherwise <em>rural</em>. An OSM proxy, not an administrative classification.</td></tr>
+      <tr><td>Trusted geocodes only</td><td>Untrusted rows never enter F2 crash-level contrasts, F3 area counts/shares or F4 distances; they remain in F1's aspatial totals and are shown as excluded.</td></tr>
+      <tr><td>F3 tracked-area shares</td><td>Trusted geocoded crashes in both numerator and denominator.</td></tr>
+      <tr><td>F4 distances</td><td>Straight-line great-circle distance from crash coordinates to the nearest feature's full geometry (not centroids).</td></tr>
+      <tr><td>F4 trend</td><td>Ignores the year filter: trusted spatial crashes only, district/category/hotspot filters apply.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>9.3 Research hub — <code>/research</code></h3>
+  <p>The hub is the index and provenance page of the research suite. It presents the 12-year catalog (all 12 years 2015–2026 built in the live store; a store missing a year would show “No built dataset” for that year), cards linking to the four modules with their headline counts (F1 1,677 crashes / 850 rule-classified (50.7%) / 431 raw types; F2 34 sites / 21 controls / 21 pairs / 5 of 16 FDR; F3 34 sites / 7 hotspots in 2026 / persistent 1 / emerging 6; F4 1,627 spatial crashes / 2,980 mapped features / 932 near a market within 500 m / 50 excluded), source-status panels for the OSM snapshot and controls snapshot (loaded / unavailable with reason), a summary of rules and thresholds, and crash/site/feature counts. The hub payload is assembled by <code>payload_research_hub(bundle)</code>; if a snapshot is missing, the hub still loads and says what is unavailable.</p>
+
+  <h3>9.4 Consistency and honesty rules</h3>
+  <ul>
+    <li>Crash-level and location-level figures are kept separate and labelled.</li>
+    <li>Counts are never fabricated: missing years and missing files produce explicit “No built dataset” or “unavailable” messages.</li>
+    <li>Original raw values stay intact; classifications add columns, they do not overwrite.</li>
+    <li>Identical-model land cover is compared for controls; untrusted geocodes never enter spatial calculations.</li>
+    <li>Inferential, descriptive and circular comparisons are labelled separately; OSM coverage is reported as mapped minimum counts.</li>
+    <li>Manual annotations are excluded from every count, chart, distance index and statistic.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 10. F1 -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">10</span><h2>Module F1 — Accident-type classification</h2><span class="sub">Rule-based, deterministic, raw text preserved</span></div>
+  <p class="lede">Every crash's original <code>accident_type</code> string is kept untouched and classified by fixed, explainable rules into eight categories. Ambiguous wording is never guessed: conflicting cues, generic collision wording and missing values go to “other” with the reason recorded.</p>
+  <h3>10.1 The eight categories</h3>
+  <table class="small-table">
+    <thead><tr><th>Category key</th><th>Label</th><th>Recognised cues (examples)</th></tr></thead>
+    <tbody>
+      <tr><td><code>pedestrian</code></td><td>Pedestrian-related</td><td>“pedestrian”, “run over”, “ran over”</td></tr>
+      <tr><td><code>head_on</code></td><td>Head-on</td><td>“head-on”, “head on”</td></tr>
+      <tr><td><code>rear_end</code></td><td>Rear-end</td><td>“rear-end”, “from behind”</td></tr>
+      <tr><td><code>motorcycle</code></td><td>Motorcycle-related</td><td>“motorcycle(s)”, “motorbike(s)”</td></tr>
+      <tr><td><code>sideswipe</code></td><td>Sideswipe / overtaking</td><td>“sideswipe”; “overtaking” when no other cue exists</td></tr>
+      <tr><td><code>loss_of_control</code></td><td>Loss of control / overturning</td><td>“overturn”, “rollover”, “lost control”, “hit median/divider”</td></tr>
+      <tr><td><code>run_off_road</code></td><td>Run-off-road</td><td>“ditch”, “plunged”, “ravine”, “skidded off”, “hit roadside tree”</td></tr>
+      <tr><td><code>other</code></td><td>Other / mixed / unspecified</td><td>No cue, generic collision wording, conflicting cues, or empty</td></tr>
+    </tbody>
+  </table>
+  <h3>10.2 Decision rules (<code>classify_accident_type</code>)</h3>
+  <ol>
+    <li><strong>Normalise</strong> the raw value to lowercase with collapsed whitespace; empty / <code>nan</code> / <code>none</code> → <code>other</code> with basis <code>empty</code>.</li>
+    <li><strong>Flag cues</strong> with compiled case-insensitive regexes. Overtaking alone maps to <code>sideswipe</code>.</li>
+    <li><strong>Conflicts are not resolved by guessing.</strong> Pedestrian + any other cue → <code>other</code> (mixed); motorcycle + a geometric cue (head-on/rear-end/sideswipe) → <code>other</code> (mixed), while motorcycle + loss-of-control/run-off keeps <code>motorcycle</code> with a note; two or more primary cues (pedestrian, head-on, rear-end, motorcycle, sideswipe) → <code>other</code>; primary + loss-of-control/run-off → <code>other</code>.</li>
+    <li><strong>Precedence:</strong> a single primary cue → its category; loss-of-control and run-off together → <code>loss_of_control</code>; a single secondary cue → its category.</li>
+    <li><strong>Basis values</strong> attached to each row: <code>rule</code>, <code>mixed</code>, <code>unspecified</code>, <code>empty</code>; the reason text lists the cues or explains the fallback. Results are cached per unique raw string under a lock.</li>
+  </ol>
+  <div class="grid4">
+    <div class="stat"><div class="v">850</div><div class="l">crashes with a clear mechanism cue (50.7% of 1,677)</div></div>
+    <div class="stat"><div class="v">827</div><div class="l">in Other (37 mixed · 790 unspecified · 0 empty)</div></div>
+    <div class="stat"><div class="v">431</div><div class="l">unique raw <code>accident_type</code> values</div></div>
+    <div class="stat"><div class="v">8</div><div class="l">categories, fixed order</div></div>
+  </div>
+  <p><strong>Live classification totals (2015–2026 research records after duplicate-year dedupe):</strong> 1,677 crashes, 2,729 deaths and 4,526 injuries. Categories: pedestrian-related 401 (530 deaths / 185 injuries), head-on 39 (73 / 144), rear-end 116 (167 / 314), motorcycle-related 81 (116 / 31), sideswipe/overtaking 1 (0 / 2), loss of control/overturning 185 (300 / 1,223), run-off-road 27 (76 / 247) and other/mixed/unspecified 827 (1,467 / 2,380). District totals: Cumilla 550, Chattogram 461, Narayanganj 204, Feni 167, Munshiganj 149 and Dhaka 146.</p>
+  <h3>10.3 Page contents and filters</h3>
+  <p><code>/research/accident-types</code> shows the category mix chart, raw wording → classification → cues/reasons table, counts and percentages, severity by category, 2015–2026 trend, district comparison and a searchable/sortable raw-value table. Filters: <strong>year, district, category, hotspot status</strong>. Classification is aspatial: all 1,677 research crashes — including the 50 without trusted geocodes — take part here; the raw column is never modified. The repeated 2020 upload contributes 0 events after dedupe. API: <code>/api/research/accident-types</code>.</p>
+</section>
+
+<!-- ============================================================ 11. F2 -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">11</span><h2>Module F2 — Hotspots vs matched controls</h2><span class="sub">34 tracked sites · 21 matched pairs · 53 metrics · paired tests</span></div>
+  <p class="lede">F2 asks whether the highway's crash hotspots differ from otherwise similar non-hotspot N1 locations. Each hotspot site is matched 1:1 to a control on the same district, highway section and urban/rural OSM proxy; then the two groups are compared across road geometry, infrastructure proximity, land cover and crash burden.</p>
+
+  <h3>11.1 Sites and stable numbering</h3>
+  <p>With all 12 years and duplicate-year hotspot rows deduped (<code>_dedupe_hotspot_rows</code>), the hotspot rows cluster into <strong>34 tracked sites</strong> (<code>S01</code>–<code>S34</code>). Numbering is stable so the fixed control snapshot stays aligned:</p>
+  <ul>
+    <li><strong>S01–S22</strong> keep the 2015–2019 numbering and their 2015–2019 crash-weighted anchor centroids (also used for the matching section and urban/rural setting).</li>
+    <li><strong>S23–S34</strong> are newer-only sites appended after them: <code>S23</code> Matuail, Jatrabari (Dhaka; 2023); <code>S24</code> Sanarpar (Narayanganj; 2020); <code>S25</code> Malikhil, Daudkandi, Cumilla (2023); <code>S26</code> Harikhola, Chandina (2020); <code>S27</code> Paduar Bazar (Cumilla; 2026); <code>S28</code> Miabazar (Cumilla; 2024); <code>S29</code> Atgram rastar matha (Cumilla; 2026); <code>S30</code> BSCIC Industrial Area (Feni; 2023–2024); <code>S31</code> Muhuriganj (Feni; 2024); <code>S32</code> Baratakia Rail Crossing, Mirsarai, Chattogram (2022); <code>S33</code> Uttar Banshbaria, Banshbaria Union (Chattogram; 2025); <code>S34</code> Kumira (Chattogram; 2025).</li>
+  </ul>
+
+  <h3>11.2 Control matching (<code>research_build_controls.py</code>)</h3>
+  <ol>
+    <li><strong>Candidate pool:</strong> points resampled along the cached N1 centreline, more than 2 km from every historical hotspot and at least 2 km from one another.</li>
+    <li><strong>Match criteria:</strong> same district, same highway section (north / central / south) and same urban/rural OSM proxy as the hotspot.</li>
+    <li><strong>Verification:</strong> reverse geocoding (Nominatim, cached) must confirm the district. A rough nearest-crash estimate is rejected when Nominatim contradicts the district; a candidate is never relabelled to the hotspot's district.</li>
+    <li><strong>Assignment:</strong> 21 pairs are matched — <code>P01</code>–<code>P21</code>, pairing hotspot sites <code>S01</code>–<code>S05</code> and <code>S07</code>–<code>S22</code> with controls <code>C01</code>–<code>C21</code>. <strong>S06 and S23–S34 are unmatched</strong>: S06 because no candidate in its district passed Nominatim verification; the 12 newer-only sites S23–S34 because they post-date the fixed control snapshot (built 2026-12-21 from the 24 legacy sites).</li>
+    <li><strong>Land cover for controls:</strong> all 21 matched controls are Nominatim-verified and have <code>landcover_status = ok</code>, segmented with the same model using the matched hotspot's latest circle radius and imagery year.</li>
+  </ol>
+  <p><strong>Fixed-snapshot caveat:</strong> because the control snapshot is fixed, newer members nudge combined site centroids closer to controls than the original 2 km exclusion. Among the 21 matched pairs the closest is <code>P06</code> C06–S07 at <strong>1.84 km</strong>; all 21 pair separations are P01 1.95, P02 2.83, P03 3.79, P04 7.33, P05 6.67, P06 1.84, P07 4.66, P08 3.49, P09 2.29, P10 2.04, P11 3.64, P12 7.70, P13 2.17, P14 2.01, P15 2.22, P16 2.50, P17 2.01, P18 3.09, P19 3.41, P20 2.49 and P21 2.08 km. Three legacy controls also sit under 2 km from a legacy site: C01–S01 1.95 km, C04–S06 1.76 km and C06–S07 1.84 km. Newer-only sites are not paired, but some are closer still to existing controls (C16–S30 0.18 km, C07–S25 0.62 km, C02–S24 1.14 km, C19–S32 1.67 km); controls are at least 2.007 km apart (C04–C05). Every pair still matches on district, section and setting. Pair coverage: Chattogram 4, Cumilla 10, Dhaka 1, Feni 2, Munshiganj 2, Narayanganj 2; sections central 3, north 14, south 4; settings rural 9, urban 12.</p>
+
+  <h3>11.3 The 53 compared metrics</h3>
+  <table class="small-table">
+    <thead><tr><th>Group</th><th class="num">Count</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td>Road geometry</td><td class="num">4</td><td>Distance to N1 centreline; local curvature/bearing change; N1 length within 2 km; nearest distance</td></tr>
+      <tr><td>Infrastructure proximity</td><td class="num">36</td><td>12 types × catchment 250 / 500 / 1000 m (mapped feature counts within the catchment)</td></tr>
+      <tr><td>Land-cover shares</td><td class="num">9</td><td>road, building, water, tree, grass, bare land, cropland, built-up proxy, other paved</td></tr>
+      <tr><td>Crash burden</td><td class="num">4</td><td>Area crash counts around the site (1 km), etc.</td></tr>
+      <tr><th>Total</th><th class="num">53</th><td></td></tr>
+    </tbody>
+  </table>
+
+  <h3>11.4 Statistical tests — what is inferential vs descriptive</h3>
+  <ul>
+    <li><strong>Paired tests:</strong> two-sided <strong>Wilcoxon signed-rank</strong> tests on the valid pair differences for each metric. A test is valid only with at least <strong>5 non-zero pairs</strong>; otherwise it is shown as not tested (low count).</li>
+    <li><strong>Multiple testing:</strong> Benjamini–Hochberg FDR across the family of <strong>16 valid inferential tests</strong>. In the current build: <strong>16 valid tests, 9 with nominal p &lt; 0.05, 5 surviving BH-FDR q &lt; 0.05</strong>.</li>
+    <li><strong>Descriptive only (21 comparisons):</strong> 15 circular POI rows (bus stop, market, school, fuel station, commercial area are used to define the urban/rural setting, so comparing them back is circular) and 6 context rows (N1 length and nearest distance because hotspot points are crash centroids while controls lie on the centreline, plus four area crash-burden rows because hotspots were selected for crash clustering).</li>
+    <li><strong>Not tested (16 low-count contrasts):</strong> 15 infrastructure rows and one road-geometry row (<code>sharp_turns_ge_30deg</code>, zero non-zero pairs) have fewer than 5 non-zero pairs (including U-turns at 250 m and 500 m); the other road-geometry metric, <code>curvature_deg_per_km</code>, is valid but not significant (p = 0.585, q = 0.669).</li>
+  </ul>
+
+  <h3>11.5 Headline findings (current build)</h3>
+  <table class="small-table">
+    <thead><tr><th>Result</th><th class="num">Hotspot</th><th class="num">Control</th><th class="num">p</th><th class="num">q (BH)</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Cropland share (median)</td><td class="num">11.80%</td><td class="num">40.88%</td><td class="num">0.000007</td><td class="num">0.000112</td><td><span class="tag ok">lower · survives FDR</span> (1↑ 20↓ 0=)</td></tr>
+      <tr><td>Mapped built-up proxy share (median)</td><td class="num">14.26%</td><td class="num">5.56%</td><td class="num">0.001154</td><td class="num">0.007328</td><td><span class="tag ok">higher · survives FDR</span> (19↑ 2↓ 0=)</td></tr>
+      <tr><td>Mapped building share (median)</td><td class="num">8.91%</td><td class="num">3.22%</td><td class="num">0.001374</td><td class="num">0.007328</td><td><span class="tag ok">higher · survives FDR</span> (18↑ 3↓ 0=)</td></tr>
+      <tr><td>Road share (median)</td><td class="num">3.43%</td><td class="num">2.38%</td><td class="num">0.009133</td><td class="num">0.036532</td><td><span class="tag ok">higher · survives FDR</span> (13↑ 8↓ 0=)</td></tr>
+      <tr><td>Bridges within 1000 m (median / mean)</td><td class="num">1 / 1.095</td><td class="num">0 / 0.429</td><td class="num">0.014961</td><td class="num">0.047875</td><td><span class="tag ok">more · survives FDR</span> (11↑ 3↓ 7=)</td></tr>
+      <tr><td>Grass share (median)</td><td class="num">30.67%</td><td class="num">18.16%</td><td class="num">0.021571</td><td class="num">0.057523</td><td><span class="tag fix">nominal only</span> (16↑ 5↓ 0=)</td></tr>
+      <tr><td>Foot overbridges within 500 m (mean / sum)</td><td class="num">0.381 / 8</td><td class="num">0.048 / 1</td><td class="num">0.03125</td><td class="num">0.070112</td><td><span class="tag fix">nominal only</span> (6↑ 0↓ 15=)</td></tr>
+      <tr><td>Vegetation proxy share (median)</td><td class="num">57.66%</td><td class="num">44.40%</td><td class="num">0.035056</td><td class="num">0.070112</td><td><span class="tag fix">nominal only</span> (16↑ 5↓ 0=)</td></tr>
+      <tr><td>Bridges within 500 m (mean / sum)</td><td class="num">0.667 / 14</td><td class="num">0.190 / 4</td><td class="num">0.043701</td><td class="num">0.077691</td><td><span class="tag fix">nominal only</span> (10↑ 3↓ 8=)</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Other valid tests (not significant):</strong> U-turns within 1 km p = 1.0 (2 hotspots higher, 3 lower, 16 ties); foot overbridges within 1 km p = 0.117 (q = 0.188); bridges within 250 m p = 0.183 (q = 0.243); tree share p = 0.288 (q = 0.354); water share p = 0.179 (q = 0.243); bare-land share p = 0.765 (q = 0.816). <strong>Unavailable:</strong> road width, median width, traffic volume and posted speed limits are not in the source data and are listed explicitly as unavailable rather than estimated.</p>
+
+  <h3>11.6 Crash-level contrast (descriptive)</h3>
+  <div class="grid4">
+    <div class="stat"><div class="v">513 vs 1,114</div><div class="l">trusted-geocode crashes inside vs outside exported hotspot circles (1,627 total)</div></div>
+    <div class="stat"><div class="v">192.2 / 148.7</div><div class="l">deaths per 100 crashes (inside / outside)</div></div>
+    <div class="stat"><div class="v">387.9 / 211.0</div><div class="l">injuries per 100 crashes (inside / outside)</div></div>
+    <div class="stat"><div class="v">9.65 / 6.57</div><div class="l">mean severity (inside / outside)</div></div>
+  </div>
+  <p>Inside the exported hotspot circles are 513 trusted crashes (986 deaths, 1,990 injuries, 467 fatal crashes); outside are 1,114 (1,657 deaths, 2,350 injuries, 991 fatal). Two-sided Mann–Whitney p &lt; 0.001 for deaths per crash and severity; category-mix chi-square 13.06, df = 7, p = 0.07063, 12.5% of expected cells below 5. This is marked <strong>descriptive only</strong>: hotspots were selected for crash clustering, and the outside group includes crashes near hotspots outside the exported circles. The p-values describe separation, not an inferential effect. The 50 untrusted records are excluded.</p>
+
+  <h3>11.7 Map and year views</h3>
+  <ul>
+    <li><strong>Default map (all built years):</strong> 21 matched pairs (21 hotspot sites shown), 21 controls, 21 pair links, 1,627 trusted crash dots; 12 OSM infrastructure layers from the base 2026 snapshot (2,531 mapped + 449 context = 2,980 features); current Esri imagery.</li>
+    <li><strong>Year chips 2015–2026</strong> switch the map <em>client-side</em> without changing filters, tables or statistical tests. All 12 years are built, each with its own year-specific OSM snapshot and dated Wayback release: <strong>2015</strong> → 4 pairs (P04, P10, P11, P21), 5 ranked sites (S06 unmatched), 25 crashes, 537 mapped OSM features; <strong>2016</strong> → 6 pairs, 7 ranked sites (S06 unmatched), 104 crashes, 613 features; <strong>2017</strong> → 7 pairs, 7 ranked sites, 95 crashes, 1,177 features; <strong>2018</strong> → 7 pairs, 7 ranked sites, 97 trusted crashes (100 rows, 3 untrusted), 1,294 features; <strong>2019</strong> → 7 pairs, 7 ranked sites, 98 trusted (99 rows, 1 untrusted), 1,396 features; <strong>2020</strong> → 5 pairs, 7 ranked sites (S24, S26 unmatched), 57 crashes, 1,428 features; <strong>2021</strong> → 7 pairs, 7 ranked sites, 72 trusted (92 rows, 20 untrusted), 1,438 features; <strong>2022</strong> → 6 pairs, 7 ranked sites (S32 unmatched), 110 trusted (122 rows, 12 untrusted), 1,558 features; <strong>2023</strong> → 4 pairs, 7 ranked sites (S23, S25, S30 unmatched), 144 trusted (150 rows, 6 untrusted), 1,999 features; <strong>2024</strong> → 4 pairs, 7 ranked sites (S28, S30, S31 unmatched), 193 trusted (194 rows, 1 untrusted), 2,394 features; <strong>2025</strong> → 4 pairs, 7 ranked sites (S06, S33, S34 unmatched), 286 crashes, 2,434 features; <strong>2026</strong> → 5 pairs (P06, P09, P15, P16, P20), 7 ranked sites (S27, S29 unmatched), 346 trusted (353 rows, 7 untrusted), 2,531 features. A view for a year with no built crash dataset (synthetic gap case) keeps that year's snapshot layers and leaves pairs, controls, links and crashes empty; nothing is estimated.</li>
+    <li><strong>Duplicate 2020 upload:</strong> the two 2020 datasets are deduped in research before sites/rows are assembled (<code>_dedupe_hotspot_rows</code> keeps the first ready dataset's row within 1 km per year), so 2020 contributes 7 hotspot rows and 57 crashes once; its catalog lists sources <code>['2020', '2020 (3)']</code>. Compare still shows both datasets separately.</li>
+    <li><strong>Per-year content:</strong> hotspot rank, crashes, deaths, injuries, radius and land cover are year-specific (that year's ranked circle segmentation, <code>members[year].seg</code>). Matched controls were segmented once using the matched hotspot's latest circle radius and imagery year, so control land cover in every year view is the same latest-matched value (e.g. C10 keeps 2019 imagery in the 2015 view and appears only in years when its hotspot is ranked) and is labelled <strong>not year-specific</strong>.</li>
+    <li><strong>OSM infrastructure on the map:</strong> every year view carries its own annual OSM snapshot — 2015–2025 use <code>infrastructure_osm_&lt;year&gt;.json</code>, and 2026 uses the base <code>infrastructure_osm.json</code> as its year-specific snapshot; the all-years view uses the base with <code>snapshot_kind = "current"</code>; a missing year file falls back explicitly to 2026 with a reason. Each view's <code>infra_snapshot</code> metadata and <code>all_infra_mapped_total</code> match the selected year. The matched-control <em>statistics and control data</em> remain on the fixed control snapshot and the base 2026 OSM snapshot (the test family does not change with the map year).</li>
+    <li><strong>All 12 mapped OSM types</strong> are drawn with real point/line/polygon geometry, clickable popups, hover tooltips and a 12-item show/hide legend; base imagery follows the map year (§17).</li>
+  </ul>
+  <div class="warn"><p><strong>Interpretation.</strong> The hotspot/control comparison is an observational contrast, not a causal evaluation. Controls match on district, section and settlement proxy, not on traffic volume, road width or speed — none of which exist in the data.</p></div>
+</section>
+
+<!-- ============================================================ 12. F3 -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">12</span><h2>Module F3 — Year-by-year hotspot change</h2><span class="sub">Site tracking, status rules, tracked-area crash share</span></div>
+  <p class="lede">F3 follows hotspot sites across the 2015–2026 window. It answers which sites persist, which are emerging or declining, which disappeared from the exported top lists, and how much of each year's N1 crash total falls inside the tracked 1 km areas.</p>
+  <h3>12.1 Tracking method</h3>
+  <ol>
+    <li><strong>Site matching:</strong> after duplicate-year dedupe (<code>_dedupe_hotspot_rows</code>; keep first ready dataset per site and calendar year within 1 km), all hotspot rows from all built years are matched across years within <strong>1 km</strong> into <strong>34 sites</strong> and <strong>82 hotspot-year rows</strong> (5 rows in 2015 plus 7 in each of 2016–2026), keeping at most one row per site per year (<code>SITE_MATCH_KM = 1.0</code>). Site numbering is the same stable S01–S34 used by F2.</li>
+    <li><strong>Tracked area:</strong> each site has a fixed <strong>1 km radius</strong> catchment (<code>SITE_AREA_RADIUS_KM = 1.0</code>). For every available year the module counts trusted geocoded crashes inside the union of all tracked areas, against the year's total trusted N1 spatial crashes.</li>
+    <li><strong>Status</strong> is computed at the latest available year (2026) from presence in the exported top list and the site's hotspot crash count versus its peak (<code>DECLINE_RATIO = 0.8</code>).</li>
+  </ol>
+  <table class="small-table">
+    <thead><tr><th>Status</th><th>Rule (evaluated at latest available year)</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag gap">Disappeared</span></td><td>The site is not in the latest year's exported hotspot list.</td></tr>
+      <tr><td><span class="tag fix">Emerging</span></td><td>Present in the latest year, but absent from the previous available year (no previous year also counts).</td></tr>
+      <tr><td><span class="tag info">Declining</span></td><td>Present in both; latest hotspot crashes &lt; 80% of the site's peak hotspot crash count.</td></tr>
+      <tr><td><span class="tag ok">Persistent</span></td><td>Present in both; latest hotspot crashes ≥ 80% of peak.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>12.2 Current results</h3>
+  <div class="grid4">
+    <div class="stat"><div class="v">34 / 82</div><div class="l">sites / hotspot-year rows across the window</div></div>
+    <div class="stat"><div class="v">1 · 0 · 6 · 27</div><div class="l">persistent · declining · emerging · disappeared at 2026</div></div>
+    <div class="stat"><div class="v">206 / 346</div><div class="l">2026 trusted N1 crashes inside tracked 1 km areas = 59.5%</div></div>
+    <div class="stat"><div class="v">5 + 7×11</div><div class="l">hotspots per year: 5 in 2015, 7 in each of 2016–2026</div></div>
+  </div>
+  <ul>
+    <li><strong>2026 status:</strong> persistent <code>S17</code> (Mohipal); 0 declining; emerging <code>S07</code>, <code>S10</code>, <code>S16</code>, <code>S21</code>, <code>S27</code>, <code>S29</code>; 27 disappeared.</li>
+    <li><strong>2026 vs previous available year 2025:</strong> <code>S07</code>, <code>S10</code>, <code>S16</code>, <code>S21</code>, <code>S27</code> and <code>S29</code> are new in the rankings; <code>S02</code>, <code>S06</code>, <code>S11</code>, <code>S19</code>, <code>S33</code> and <code>S34</code> dropped out.</li>
+    <li><strong>2026 focus detail:</strong> 7 hotspots — S07 Hasanpur, Gouripur (13 crashes), S16 Amjader Bazar (18), S27 Paduar Bazar (5), S21 BMA Gate, Bhatiary (17), S29 Atgram rastar matha (5), S10 Eliotganj (5), S17 Mohipal (14). The focus year has 353 N1 rows, 346 trusted spatial (7 untrusted), 477 deaths and 821 injuries; tracked sites cover 206 crashes, 304 deaths and 542 injuries (59.5% of 346).</li>
+    <li><strong>Tracked-area counts across built years:</strong> 17, 56, 60, 64, 66, 43, 41, 72, 83, 104, 146, 206 against N1 spatial totals 25, 104, 95, 97, 98, 57, 72, 110, 144, 193, 286, 346 for 2015–2026 (N1 all-row totals 25, 104, 95, 100, 99, 57, 92, 122, 150, 194, 286, 353; untrusted rows 0, 0, 0, 3, 1, 0, 20, 12, 6, 1, 0, 7 are excluded from numerator and denominator and reported on the page).</li>
+    <li><strong>Other focus years:</strong> every focus year 2015–2026 works the same way; for example <code>year=2023</code> returns 7 hotspots (S23 12 crashes, S01 9, S19 2, S03 4, S25 2, S30 5, S02 3), 150 N1 rows / 144 spatial (6 untrusted), 83 tracked crashes (57.6%), new sites S03, S19, S23, S25, S30, dropped S07, S08, S11, S17, S32 against 2022, and the 2023 OSM snapshot with release 56102.</li>
+    <li><strong>Filters:</strong> the focus tracked-area count/share respects the current site filters (<code>district</code>, <code>section</code>, <code>status</code>, <code>only</code>), while exported rankings stay global.</li>
+  </ul>
+  <div class="warn"><p><strong>“Disappeared” is not proof of safety.</strong> It only means the site is not in the latest exported top list; its real 1 km area crash counts stay visible on the page and in the site profile.</p></div>
+
+  <h3>12.3 Page and map</h3>
+  <p><code>/research/hotspot-trends</code> contains: yearly rankings for all 12 built years 2015–2026 (a store missing a year would show “No built dataset” for it), a Location × Year matrix, a tracked-versus-N1 trend, status definitions and a click-through site profile drawer (yearly table, area vs hotspot chart, land cover, infrastructure, road geometry, crash categories). Filters: <code>year</code>, <code>status</code>, <code>district</code>, <code>section</code>, <code>only</code>.</p>
+  <ul>
+    <li><strong>Map:</strong> tracked site markers and radius circles stay at the latest available year; all 12 mapped OSM infrastructure layers are drawn from the <strong>focus year's snapshot</strong> (2015–2025 annual files, 2026 base; <code>snapshot_kind = "year_specific"</code> for every built year, explicit fallback if a file is absent) with real point/line/polygon geometry, clickable popups and the same 12-item legend, restacked underneath the site markers.</li>
+    <li><strong>Imagery:</strong> base imagery follows the focus year — every built year 2015–2026 uses that year's dated Esri Wayback tiles (2015 <code>28163</code> … 2026 <code>12718</code>). A focus year with no built dataset (synthetic gap case) would use current Esri imagery with an explicit note.</li>
+    <li><strong>Payload:</strong> the focus-year snapshot drives <code>map.infra_layers</code>, <code>map.all_infra_mapped_total</code> and <code>map.infra_snapshot</code>; the default focus 2026 is year-specific (<code>snapshot_kind = "year_specific"</code>, <code>all_infra_mapped_total = 2,531</code>, 12 layers).</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 13. F4 -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">13</span><h2>Module F4 — Infrastructure associations</h2><span class="sub">OSM snapshot, 12 types, distances, thresholds, map, trend, manual pins</span></div>
+  <p class="lede">F4 asks a spatial question: for each trusted crash, how far is the nearest mapped feature of each road-infrastructure type, and how many crashes fall inside 100 m, 250 m, 500 m or 1 km? It is a straight-line association, not a causal model.</p>
+
+  <h3>13.1 The base 2026 OSM snapshot</h3>
+  <p><code>data/research/infrastructure_osm.json</code> (schema 2) was built from the Geofabrik Bangladesh extract <code>bangladesh-261216.osm.pbf</code> (356,362,755 bytes; SHA-256 <code>8bd43207…</code>; OSM base 2026-12-16T21:21:18Z; replication sequence 4971; osmium 1.16.0; fetched 2026-12-21T07:42:29+00:00; 370.5 s parse; © OpenStreetMap contributors, ODbL 1.0). It holds <strong>2,980 deduplicated physical features</strong> from <strong>4,187 raw mapped elements</strong> (1,207 merged/removed): <strong>2,531 features across 12 infrastructure types</strong> plus <strong>449 context points</strong> (437 residential areas + 12 place/town points) used only for the urban/rural proxy.</p>
+  <table class="small-table">
+    <thead><tr><th>#</th><th>Type key</th><th>Layer label</th><th class="num">Raw (12 types)</th><th class="num">Mapped (dedupe)</th><th>Dedupe rule in brief</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>foot_overbridge</code></td><td>Foot overbridge</td><td class="num">124</td><td class="num">99</td><td>Ways sharing a node or within 25 m</td></tr>
+      <tr><td>2</td><td><code>flyover</code></td><td>Flyover</td><td class="num">51</td><td class="num">8</td><td>Ways sharing a node or within 25 m</td></tr>
+      <tr><td>3</td><td><code>bridge</code></td><td>Bridge</td><td class="num">321</td><td class="num">209</td><td>Shared node or ≤ 25 m + identity-compatible (same ref/name or unnamed same class)</td></tr>
+      <tr><td>4</td><td><code>toll_plaza</code></td><td>Toll plaza</td><td class="num">22</td><td class="num">10</td><td>Single-linkage cluster of nodes/ways within 100 m</td></tr>
+      <tr><td>5</td><td><code>railway_crossing</code></td><td>Railway crossing (N1 only)</td><td class="num">756</td><td class="num">3</td><td>N1 highway + railway shared <code>level_crossing</code> node; clusters within 25 m; N1 clusters within 100 m merged</td></tr>
+      <tr><td>6</td><td><code>intersection</code></td><td>Intersection</td><td class="num">198</td><td class="num">169</td><td>Nodes ≤ 40 m; node–way ≤ 30 m; ways ≤ 10 m</td></tr>
+      <tr><td>7</td><td><code>uturn</code></td><td>U-turn</td><td class="num">24</td><td class="num">14</td><td>Tagged turning points + paired one-way N1 <code>*_link</code> crossovers 20–120 m, pairs ≤ 150 m</td></tr>
+      <tr><td>8</td><td><code>bus_stop</code></td><td>Bus stop</td><td class="num">485</td><td class="num">409</td><td>Same name ≤ 30 m or any names ≤ 8 m</td></tr>
+      <tr><td>9</td><td><code>market</code></td><td>Market</td><td class="num">385</td><td class="num">360</td><td>POI node/way rules; same-name nodes ≤ 100 m</td></tr>
+      <tr><td>10</td><td><code>school</code></td><td>School</td><td class="num">968</td><td class="num">876</td><td>POI node/way rules; same-name nodes ≤ 50 m</td></tr>
+      <tr><td>11</td><td><code>fuel_station</code></td><td>Fuel station</td><td class="num">375</td><td class="num">346</td><td>POI node/way rules; same-name nodes ≤ 50 m</td></tr>
+      <tr><td>12</td><td><code>commercial_area</code></td><td>Commercial area</td><td class="num">29</td><td class="num">28</td><td>Same-name ways ≤ 100 m</td></tr>
+      <tr><th colspan="3">12-type totals</th><th class="num">3,738</th><th class="num">2,531</th><td>+ 449 context = 2,980 physical / + 449 raw context = 4,187 total raw</td></tr>
+    </tbody>
+  </table>
+  <h4>Special extraction rules</h4>
+  <ul>
+    <li><strong>Railway crossings are restricted to the N1 highway itself.</strong> A <code>railway=level_crossing</code> node is kept only when the same node is shared by both a highway way whose <code>ref</code> contains <code>N1</code> and a mapped railway way; nearby nodes are clustered within 25 m. Of 346 raw clusters, 69 (143 nodes) had no mapped road way and 273 (599 nodes) were side-road, service, yard or otherwise non-N1 crossings; 4 N1 clusters (14 nodes) remained, and clusters within 100 m (divided carriageways) were merged to <strong>3 physical crossings</strong> (member counts 4, 4, 6; the Cumilla crossing merges two carriageway clusters 47 m apart). All three lie within 6 m of the cached N1 centreline (3.4–5.9 m).</li>
+    <li><strong>U-turns combine tagged points and mapped N1 median crossovers.</strong> Tagged <code>highway=turning_loop</code>/<code>turning_circle</code> elements are kept as mapped (4 nodes). An N1 median U-turn is recognised when OSM maps it as a pair of one-way <code>*_link</code> crossover ways (base class matching N1, 20–120 m long) between two distinct one-way N1 carriageways; pairs with midpoints within 150 m sharing an N1 way are merged into one physical U-turn, and a lone link is kept only if its name explicitly says U-turn. Of 59,353 short candidate ways, 21 qualified as crossovers: 20 formed 10 paired physical sites and 1 unpaired unnamed link was excluded as a junction slip — giving <strong>14 physical U-turns</strong> from 24 raw elements (4 tagged points + 10 two-part line features).</li>
+    <li><strong>POI names do not merge on comma-separated address fragments.</strong> Name matching uses the full normalised name plus the part before the first comma (and semicolon/pipe alternatives and alias tags); trailing comma-separated road/locality/city fragments are not alternative names. This prevents distinct markets, schools, bus stops or fuel stations that share a locality token from being merged.</li>
+  </ul>
+
+  <h3>13.2 Distances and thresholds</h3>
+  <p>For every trusted crash, the <strong>straight-line great-circle distance</strong> to the nearest mapped feature of each type is computed from the feature's <em>real geometry</em> (point, polyline or polygon) — not from a centroid. A crash inside a mapped polygon has distance 0 (6 crash–type pairs across the 12 types: 5 crashes inside mapped intersection polygons and 1 inside a school polygon). Representative label coordinates come from geometry (polygon area centroid, polyline half-length midpoint, or point; multipart weighted by area/length), while every distance query uses the full geometry. Thresholds are <strong>100 m, 250 m, 500 m and 1 km</strong>; the default view has 1,677 crashes in view and spatial statistics use the <strong>1,627 trusted-geocoded crashes</strong> (50 untrusted excluded and shown as excluded).</p>
+
+  <h3>13.3 Default findings (base 2026 snapshot, market within 500 m)</h3>
+  <div class="grid4">
+    <div class="stat"><div class="v">932 / 1,627</div><div class="l">crashes near a mapped market within 500 m (57.3%)</div></div>
+    <div class="stat"><div class="v">1,512</div><div class="l">deaths among those crashes</div></div>
+    <div class="stat"><div class="v">2,233</div><div class="l">injuries among those crashes</div></div>
+    <div class="stat"><div class="v">p = 0.0365</div><div class="l">category-mix chi-square 14.96, df 7 (exploratory; 12.5% of expected cells &lt; 5)</div></div>
+  </div>
+  <p><strong>Median nearest distance</strong> (km, base snapshot, 1,627 trusted crashes): markets 0.415 · bus stops 0.477 · schools 0.414 · fuel stations 0.396 · bridges 0.713 · foot overbridges 1.533 · U-turns 10.337 (IQR 2.357–27.131) · railway crossings 47.623 (IQR 21.481–60.102; mean 42.444). The market category-mix difference is exploratory (all-crash total 1,627; 2,643 deaths; 849 near-threshold fatal crashes) and measures spatial association only.</p>
+  <p><strong>Crashes within 500 m of a mapped feature</strong> (base snapshot): market 932, fuel station 911, school 891, bus stop 832, bridge 658, foot overbridge 447, intersection 176, U-turn 135, toll plaza 66, commercial area 62, flyover 45, railway crossing 5. No crash lies within 250 m of a retained railway crossing; the 5 within 500 m (13 deaths, 10 injuries, 5 fatal crashes; 1 in a hotspot) occurred in 2016 (2 crashes, 7 deaths), 2017 (1, 3), 2021 (1, 2) and 2026 (1, 1), in Cumilla (3) and Chattogram (2). At 1 km, 20 crashes (62 deaths, 51 injuries, 20 fatal, 5 in hotspots) lie near a railway crossing.</p>
+  <table class="small-table">
+    <thead><tr><th>OSM type (base 2026)</th><th class="num">Mapped</th><th class="num">Nearest median (km)</th><th class="num">100 m</th><th class="num">250 m</th><th class="num">500 m</th><th class="num">1 km</th></tr></thead>
+    <tbody>
+      <tr><td>Flyover</td><td class="num">8</td><td class="num">39.724</td><td class="num">41</td><td class="num">41</td><td class="num">45</td><td class="num">56</td></tr>
+      <tr><td>Foot overbridge</td><td class="num">99</td><td class="num">1.533</td><td class="num">165</td><td class="num">281</td><td class="num">447</td><td class="num">655</td></tr>
+      <tr><td>U-turn</td><td class="num">14</td><td class="num">10.337</td><td class="num">32</td><td class="num">60</td><td class="num">135</td><td class="num">199</td></tr>
+      <tr><td>Bridge</td><td class="num">209</td><td class="num">0.713</td><td class="num">230</td><td class="num">400</td><td class="num">658</td><td class="num">1,003</td></tr>
+      <tr><td>Toll plaza</td><td class="num">10</td><td class="num">28.876</td><td class="num">21</td><td class="num">38</td><td class="num">66</td><td class="num">130</td></tr>
+      <tr><td>Intersection</td><td class="num">169</td><td class="num">7.229</td><td class="num">52</td><td class="num">95</td><td class="num">176</td><td class="num">340</td></tr>
+      <tr><td>Railway crossing (N1 only)</td><td class="num">3</td><td class="num">47.623</td><td class="num">0</td><td class="num">0</td><td class="num">5</td><td class="num">20</td></tr>
+      <tr><td>Bus stop</td><td class="num">409</td><td class="num">0.477</td><td class="num">450</td><td class="num">663</td><td class="num">832</td><td class="num">1,105</td></tr>
+      <tr><td>Market</td><td class="num">360</td><td class="num">0.415</td><td class="num">324</td><td class="num">609</td><td class="num">932</td><td class="num">1,169</td></tr>
+      <tr><td>School</td><td class="num">876</td><td class="num">0.414</td><td class="num">156</td><td class="num">484</td><td class="num">891</td><td class="num">1,172</td></tr>
+      <tr><td>Fuel station</td><td class="num">346</td><td class="num">0.396</td><td class="num">252</td><td class="num">594</td><td class="num">911</td><td class="num">1,290</td></tr>
+      <tr><td>Commercial area</td><td class="num">28</td><td class="num">11.453</td><td class="num">1</td><td class="num">15</td><td class="num">62</td><td class="num">137</td></tr>
+    </tbody>
+  </table>
+  <p><small>Cells are trusted crashes within each straight-line threshold of the nearest mapped feature of that type, from the base 2026 snapshot (1,627 trusted spatial crashes); mapped counts sum to 2,531 features. The selected-year view recomputes all of these distances, counts and near flags from that year's snapshot.</small></p>
+  <p><strong>Trend by year (trusted spatial crashes only):</strong> total 25, 104, 95, 97, 98, 57, 72, 110, 144, 193, 286, 346 for 2015–2026; near-market-500 m 16, 57, 59, 54, 67, 29, 38, 59, 77, 110, 160, 206; near-railway-500 m 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1 (railway near-500 deaths 0, 7, 3, 0, 0, 0, 2, 0, 0, 0, 0, 1; injuries 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0). The year filter is not applied to the trend; district, category and hotspot filters are. Trend distances and near counts use the selected (or base) snapshot.</p>
+  <div class="warn"><p><strong>Spatial association only, and incomplete coverage.</strong> Low-coverage types (U-turns, commercial areas, intersections, markets) are flagged because OSM mapping is partial. Mapped counts are minimum mapped counts, not a complete inventory. Nothing here shows that a feature caused a crash, and no traffic-volume or exposure denominator exists to convert “near” shares into risk per vehicle or trip.</p></div>
+
+  <h3>13.4 Map, legend, popups and year behaviour</h3>
+  <ul>
+    <li><strong>All 12 infrastructure types at once</strong> in distinct colours, using the active year's snapshot (base 2026 in the default view: 2,531 mapped + 449 context = 2,980 features; 2015–2025 annual snapshots: 537, 613, 1,177, 1,294, 1,396, 1,428, 1,438, 1,558, 1,999, 2,394, 2,434 mapped features), real point/line/polygon geometry, hover tooltips and clickable popups (name or “Unnamed &lt;type&gt;”, OSM category, element/cluster id, geometry and part count, merged member count, tags, alternative names, representative coordinates).</li>
+    <li><strong>Legend below the map carries exactly 12 items</strong> (<code>.infra-legend-item</code>), each with a checkbox and clickable count. The selected type is restacked above the crash dots. All vector layers share one Leaflet canvas with a 5 px hit tolerance so thin lines, polygon boundaries, rounded markers and crash dots are reliably clickable; crash layers sit in the Leaflet layer control.</li>
+    <li><strong>Year selection:</strong> the year selector and map year chips are synced; all 12 years 2015–2026 are built, each using its own year-specific OSM snapshot for the map layers, <code>all_infra_mapped_total</code>, proximity tables, distances, <code>near</code> flags and the trend's distances and near counts. <code>all</code>/default uses the base 2026 snapshot. A year without a built dataset (synthetic gap) would show “No built dataset” with crash layers empty; a missing snapshot file falls back explicitly to 2026 with a reason.</li>
+    <li><strong>Duplicate 2020 upload:</strong> the year selector lists 2020 once (57 trusted crashes; sources <code>['2020', '2020 (3)']</code> in the catalog). Duplicate-year events and hotspot rows are removed before research, so 2020 is never double-counted.</li>
+    <li><strong>Missing crash year:</strong> crash dots stay empty, but all 12 infrastructure layers for that year's snapshot remain drawn.</li>
+    <li><strong>Base imagery:</strong> every built year 2015–2026 uses its own dated Esri Wayback tile URL (2015 <code>28163</code> … 2026 <code>12718</code>); the all-years/default view uses current Esri World Imagery. A year without a built dataset (synthetic gap) would use current Esri imagery with an explicit note (no historical map is fabricated for missing crash years).</li>
+    <li><strong>Manual pins</strong> are drawn on top in every year and remain excluded from OSM counts and statistics (see §15).</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 14. ANNUAL SNAPSHOTS -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">14</span><h2>Annual OSM snapshots 2015–2026</h2><span class="sub">Every year now has its own historical infrastructure layer</span></div>
+  <p class="lede">Earlier the research maps drew one shared 2026 OSM snapshot for every year. That made year switching change the satellite imagery but not the infrastructure. The research layer now resolves a year-specific snapshot for each year 2015–2026, while keeping the 2026 base snapshot, all existing payload contracts and every statistic unchanged.</p>
+
+  <h3>14.1 Source convention</h3>
+  <p>Year <code>Y</code> (2015–2025) uses the Geofabrik Bangladesh extract dated <strong>1 January of Y+1</strong> — i.e. the end-of-year OSM state for that year — following <code>bangladesh-&lt;YY+1&gt;0101.osm.pbf</code> (2015 → <code>bangladesh-160101.osm.pbf</code>, 2016 → <code>bangladesh-170101.osm.pbf</code>, …, 2025 → <code>bangladesh-260101.osm.pbf</code>). The 2026 view uses the existing base snapshot <code>infrastructure_osm.json</code> built from <code>bangladesh-261216.osm.pbf</code> (data date 2026-12-16), unchanged. Each snapshot is written to <code>data/research/infrastructure_osm_&lt;year&gt;.json</code> by the same <code>research_osm_fetch.py</code> scanner, so coverage, corridor filter, geometry, dedupe thresholds, provenance and schema are identical across years.</p>
+
+  <table class='small-table'><thead><tr><th>Year</th><th>Snapshot file</th><th>Geofabrik extract</th><th>Data date</th><th class='num'>Mapped (12 types)</th><th class='num'>Physical (incl. context)</th><th class='num'>Raw elements</th><th class='num'>Merged / removed</th><th class='num'>Railway crossing (mapped / raw)</th></tr></thead><tbody><tr><td><b>2015</b></td><td><code>infrastructure_osm_2015.json</code></td><td><code>bangladesh-160101.osm.pbf</code></td><td>2016-01-01</td><td class='num'>537</td><td class='num'>649</td><td class='num'>699</td><td class='num'>50</td><td class='num'>0 / 8</td></tr><tr><td><b>2016</b></td><td><code>infrastructure_osm_2016.json</code></td><td><code>bangladesh-170101.osm.pbf</code></td><td>2017-01-01</td><td class='num'>613</td><td class='num'>723</td><td class='num'>803</td><td class='num'>80</td><td class='num'>0 / 9</td></tr><tr><td><b>2017</b></td><td><code>infrastructure_osm_2017.json</code></td><td><code>bangladesh-180101.osm.pbf</code></td><td>2018-01-01</td><td class='num'>1,177</td><td class='num'>1,298</td><td class='num'>1,416</td><td class='num'>118</td><td class='num'>0 / 21</td></tr><tr><td><b>2018</b></td><td><code>infrastructure_osm_2018.json</code></td><td><code>bangladesh-190101.osm.pbf</code></td><td>2019-01-01</td><td class='num'>1,294</td><td class='num'>1,401</td><td class='num'>1,608</td><td class='num'>207</td><td class='num'>4 / 66</td></tr><tr><td><b>2019</b></td><td><code>infrastructure_osm_2019.json</code></td><td><code>bangladesh-200101.osm.pbf</code></td><td>2020-01-01</td><td class='num'>1,396</td><td class='num'>1,502</td><td class='num'>1,765</td><td class='num'>263</td><td class='num'>4 / 95</td></tr><tr><td><b>2020</b></td><td><code>infrastructure_osm_2020.json</code></td><td><code>bangladesh-210101.osm.pbf</code></td><td>2021-01-01</td><td class='num'>1,428</td><td class='num'>1,549</td><td class='num'>2,265</td><td class='num'>716</td><td class='num'>2 / 524</td></tr><tr><td><b>2021</b></td><td><code>infrastructure_osm_2021.json</code></td><td><code>bangladesh-220101.osm.pbf</code></td><td>2022-01-01</td><td class='num'>1,438</td><td class='num'>1,562</td><td class='num'>2,299</td><td class='num'>737</td><td class='num'>1 / 526</td></tr><tr><td><b>2022</b></td><td><code>infrastructure_osm_2022.json</code></td><td><code>bangladesh-230101.osm.pbf</code></td><td>2023-01-01</td><td class='num'>1,558</td><td class='num'>1,682</td><td class='num'>2,615</td><td class='num'>933</td><td class='num'>3 / 693</td></tr><tr><td><b>2023</b></td><td><code>infrastructure_osm_2023.json</code></td><td><code>bangladesh-240101.osm.pbf</code></td><td>2024-01-01</td><td class='num'>1,999</td><td class='num'>2,136</td><td class='num'>3,112</td><td class='num'>976</td><td class='num'>3 / 685</td></tr><tr><td><b>2024</b></td><td><code>infrastructure_osm_2024.json</code></td><td><code>bangladesh-250101.osm.pbf</code></td><td>2025-01-01</td><td class='num'>2,394</td><td class='num'>2,715</td><td class='num'>3,800</td><td class='num'>1,085</td><td class='num'>3 / 696</td></tr><tr><td><b>2025</b></td><td><code>infrastructure_osm_2025.json</code></td><td><code>bangladesh-260101.osm.pbf</code></td><td>2026-01-01</td><td class='num'>2,434</td><td class='num'>2,884</td><td class='num'>4,008</td><td class='num'>1,124</td><td class='num'>3 / 702</td></tr><tr><td><b>2026</b></td><td><code>infrastructure_osm.json</code></td><td><code>bangladesh-261216.osm.pbf</code></td><td>2026-12-16</td><td class='num'>2,531</td><td class='num'>2,980</td><td class='num'>4,187</td><td class='num'>1,207</td><td class='num'>3 / 756</td></tr><tr><th colspan='4'>Total across 12 snapshots</th><th class='num'>18,799</th><th class='num'>21,081</th><th class='num'>28,577</th><th class='num'>7,496</th><td>—</td></tr></tbody></table>
+
+  <p><small>“Mapped” = deduplicated physical features across the 12 infrastructure types; “physical incl. context” adds residential and place/town context points (not counted as infrastructure); “raw elements” includes context; “merged/removed” = raw − physical. Railway crossings are after N1-only filtering and carriageway merging. Counts vary by year because OSM mapping grew over time and because the N1-only railway-crossing rule can yield zero crossings in early years; every snapshot still carries all 12 type layers even when a type's mapped count is 0.</small></p>
+
+  <h4>Mapped features by infrastructure type and year (12 types, deduplicated)</h4>
+  <table class='small-table'><thead><tr><th>Infrastructure type</th><th class='num'>2015</th><th class='num'>2016</th><th class='num'>2017</th><th class='num'>2018</th><th class='num'>2019</th><th class='num'>2020</th><th class='num'>2021</th><th class='num'>2022</th><th class='num'>2023</th><th class='num'>2024</th><th class='num'>2025</th><th class='num'>2026</th></tr></thead><tbody><tr><th>Flyover</th><td class='num'>4</td><td class='num'>4</td><td class='num'>3</td><td class='num'>6</td><td class='num'>5</td><td class='num'>5</td><td class='num'>5</td><td class='num'>6</td><td class='num'>6</td><td class='num'>6</td><td class='num'>6</td><td class='num'>8</td></tr><tr><th>Foot overbridge</th><td class='num'>10</td><td class='num'>10</td><td class='num'>25</td><td class='num'>40</td><td class='num'>49</td><td class='num'>51</td><td class='num'>58</td><td class='num'>58</td><td class='num'>65</td><td class='num'>67</td><td class='num'>72</td><td class='num'>99</td></tr><tr><th>U-turn</th><td class='num'>12</td><td class='num'>10</td><td class='num'>4</td><td class='num'>4</td><td class='num'>4</td><td class='num'>4</td><td class='num'>4</td><td class='num'>4</td><td class='num'>8</td><td class='num'>8</td><td class='num'>10</td><td class='num'>14</td></tr><tr><th>Bridge</th><td class='num'>37</td><td class='num'>40</td><td class='num'>57</td><td class='num'>84</td><td class='num'>121</td><td class='num'>129</td><td class='num'>137</td><td class='num'>149</td><td class='num'>160</td><td class='num'>170</td><td class='num'>186</td><td class='num'>209</td></tr><tr><th>Toll plaza</th><td class='num'>3</td><td class='num'>3</td><td class='num'>3</td><td class='num'>5</td><td class='num'>5</td><td class='num'>9</td><td class='num'>9</td><td class='num'>10</td><td class='num'>10</td><td class='num'>10</td><td class='num'>10</td><td class='num'>10</td></tr><tr><th>Intersection</th><td class='num'>38</td><td class='num'>45</td><td class='num'>164</td><td class='num'>173</td><td class='num'>180</td><td class='num'>180</td><td class='num'>181</td><td class='num'>175</td><td class='num'>173</td><td class='num'>173</td><td class='num'>168</td><td class='num'>169</td></tr><tr><th>Railway crossing</th><td class='num'>0</td><td class='num'>0</td><td class='num'>0</td><td class='num'>4</td><td class='num'>4</td><td class='num'>2</td><td class='num'>1</td><td class='num'>3</td><td class='num'>3</td><td class='num'>3</td><td class='num'>3</td><td class='num'>3</td></tr><tr><th>Bus stop</th><td class='num'>68</td><td class='num'>83</td><td class='num'>182</td><td class='num'>195</td><td class='num'>208</td><td class='num'>208</td><td class='num'>208</td><td class='num'>212</td><td class='num'>236</td><td class='num'>398</td><td class='num'>411</td><td class='num'>409</td></tr><tr><th>Market</th><td class='num'>43</td><td class='num'>54</td><td class='num'>154</td><td class='num'>167</td><td class='num'>184</td><td class='num'>185</td><td class='num'>187</td><td class='num'>209</td><td class='num'>296</td><td class='num'>346</td><td class='num'>348</td><td class='num'>360</td></tr><tr><th>School</th><td class='num'>252</td><td class='num'>277</td><td class='num'>318</td><td class='num'>344</td><td class='num'>366</td><td class='num'>380</td><td class='num'>366</td><td class='num'>453</td><td class='num'>705</td><td class='num'>844</td><td class='num'>849</td><td class='num'>876</td></tr><tr><th>Fuel station</th><td class='num'>41</td><td class='num'>56</td><td class='num'>250</td><td class='num'>255</td><td class='num'>252</td><td class='num'>253</td><td class='num'>256</td><td class='num'>255</td><td class='num'>312</td><td class='num'>344</td><td class='num'>345</td><td class='num'>346</td></tr><tr><th>Commercial area</th><td class='num'>29</td><td class='num'>31</td><td class='num'>17</td><td class='num'>17</td><td class='num'>18</td><td class='num'>22</td><td class='num'>26</td><td class='num'>24</td><td class='num'>25</td><td class='num'>25</td><td class='num'>26</td><td class='num'>28</td></tr><tr><th>All 12 types (mapped)</th><td class='num'><b>537</b></td><td class='num'><b>613</b></td><td class='num'><b>1,177</b></td><td class='num'><b>1,294</b></td><td class='num'><b>1,396</b></td><td class='num'><b>1,428</b></td><td class='num'><b>1,438</b></td><td class='num'><b>1,558</b></td><td class='num'><b>1,999</b></td><td class='num'><b>2,394</b></td><td class='num'><b>2,434</b></td><td class='num'><b>2,531</b></td></tr></tbody></table>
+
+  <h3>14.2 Loader behaviour and metadata</h3>
+  <p><code>research_analysis.load_infrastructure(data_dir=None, year=None)</code> resolves the snapshot for a view:</p>
+  <table class="small-table">
+    <thead><tr><th>Request</th><th>File used</th><th><code>snapshot_kind</code></th><th>Label rule</th></tr></thead>
+    <tbody>
+      <tr><td>No year / <code>all</code></td><td><code>infrastructure_osm.json</code> (2026)</td><td><code>current</code></td><td rowspan="2">“Current OSM snapshot (2026) · OSM data 2026-12-16”</td></tr>
+      <tr><td>Year with no snapshot file</td><td>base 2026 + <code>snapshot_fallback_reason</code></td><td><code>fallback</code></td></tr>
+      <tr><td><code>year=2026</code></td><td><code>infrastructure_osm.json</code></td><td><code>year_specific</code></td><td>“OSM 2026 snapshot · OSM data 2026-12-16”</td></tr>
+      <tr><td><code>year=Y</code>, 2015 ≤ Y ≤ 2025, file exists</td><td><code>infrastructure_osm_&lt;Y&gt;.json</code></td><td><code>year_specific</code></td><td>“OSM Y snapshot · Geofabrik extract &lt;date&gt;” for Y &lt; 2020; “OSM Y snapshot · OSM data &lt;date&gt;” for Y ≥ 2020</td></tr>
+    </tbody>
+  </table>
+  <p>Each payload carries <code>snapshot_file</code>, <code>requested_year</code>, <code>snapshot_year</code>, <code>snapshot_kind</code>, <code>is_year_specific</code>, <code>snapshot_label</code> and <code>snapshot_fallback_reason</code>. Dates come from the PBF header timestamp when present; otherwise they are parsed from the extract filename (for example <code>bangladesh-200101.osm.pbf</code> → 2020-01-01). The research bundle signature includes every <code>infrastructure_osm_*.json</code> file, so adding or replacing a year file is picked up automatically. In the live store all 12 files exist (11 annual files plus the 2026 base), so every year view 2015–2026 resolves <code>snapshot_kind = "year_specific"</code>; the fallback branch remains for a store with a missing year file and is covered by tests.</p>
+
+  <h3>14.3 What changes per year — and what does not</h3>
+  <table class="small-table">
+    <thead><tr><th>Module / view</th><th>Year-specific snapshot use</th><th>Fixed / unchanged</th></tr></thead>
+    <tbody>
+      <tr><th>F4 <code>/research/infrastructure</code></th><td>Selected year's snapshot drives the map layers and counts, proximity table, each crash's nearest distances and <code>near</code> flags, and the trend's distances/near counts. <code>all</code> (default) → 2026 base.</td><td>The 2026 base file itself; manual features; all schema/API field names; 12-layer legend.</td></tr>
+      <tr><th>F3 <code>/research/hotspot-trends</code></th><td>Focus year's snapshot drives the map layers, <code>all_infra_mapped_total</code> and <code>map.infra_snapshot</code>; default focus 2026 is year-specific.</td><td>Site status, tracked-area counts, rankings and 1 km shares.</td></tr>
+      <tr><th>F2 <code>/research/hotspots-vs-controls</code></th><td>Every year view with a built dataset (all 12 years 2015–2026 in the live store) carries that year's own <code>infra_layers</code>, <code>all_infra_mapped_total</code> and <code>infra_snapshot</code>, so switching map years redraws the 12 layers from the selected year's snapshot. A view for a year with no built dataset (synthetic gap case) would keep that year's 12 snapshot layers and leave pairs, controls, links and crashes empty. The default all-built-years view uses the 2026 base snapshot.</td><td>Matched-control statistics, control sites and the fixed control snapshot remain on the base 2026 OSM snapshot (so tests do not move with map year).</td></tr>
+      <tr><th>All research maps</th><td>Badge/legend/footer/notes state the active snapshot label and kind (year-specific or explicit fallback).</td><td>12 infrastructure types with real geometry and clickable popups on every map; dated Esri Wayback imagery logic.</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><p><strong>Fallback is explicit, never silent.</strong> If a requested year has no snapshot file, the loader returns the 2026 base with <code>snapshot_kind = "fallback"</code>, <code>is_year_specific = false</code> and a reason such as “No dated OSM snapshot file was found for 2023; the current 2026 OSM snapshot is shown instead.” The UI labels it as an explicit fallback.</p></div>
+
+  <h3>14.4 Regenerating or adding a year snapshot</h3>
+  <pre><code># Example: build the 2020 snapshot from the 2021-01-01 Geofabrik extract
+curl -sSL -o bangladesh-210101.osm.pbf \
+  https://download.geofabrik.de/asia/bangladesh-210101.osm.pbf
+../n1env/bin/python3 research_osm_fetch.py \
+  --pbf bangladesh-210101.osm.pbf \
+  --out data/research/infrastructure_osm_2020.json
+
+# General rule for year Y (2015–2025): YY = (Y+1) mod 100
+#   extract: bangladesh-&lt;YY&gt;0101.osm.pbf   ->   infrastructure_osm_&lt;Y&gt;.json
+# The base 2026 snapshot is regenerated with no flags (latest extract):
+../n1env/bin/python3 research_osm_fetch.py</code></pre>
+  <p>Snapshots are runtime data under the git-ignored <code>data/</code> folder; they are not committed to git. A full PBF parse takes roughly 6–10 minutes and needs <code>osmium</code> installed in the environment.</p>
+</section>
+
+<!-- ============================================================ 15. MANUAL -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">15</span><h2>Manual infrastructure annotations</h2><span class="sub">Points, lines and areas — separate store, excluded from statistics</span></div>
+  <p class="lede">OSM does not map every real feature. The Manual infrastructure panel on F4 lets a researcher add missing infrastructure as a point pin, line or area (polygon). These annotations are deliberately kept apart from OSM data.</p>
+  <h3>15.1 Drawing and editing</h3>
+  <ul>
+    <li>Choose <strong>Point</strong>, <strong>Line</strong> or <strong>Area</strong> and click <em>Drop a pin / Draw line / Draw area on map</em>. For a line or area, click the map to add vertices; double-click the last point, press Enter, or click <em>Finish line</em> / <em>Finish area</em>. Backspace or <em>Undo last point</em> removes the last vertex; Esc cancels; draft vertices can be dragged.</li>
+    <li>While drawing or moving, the shared vector pane ignores pointer events so clicks add vertices or move the shape instead of opening popups.</li>
+    <li>Saved lines/areas use the chosen type's colour with white casing, dashed body (plus translucent fill for areas), hover tooltips, click popups and a geometry summary; a draggable type-colour handle sits at the polyline midpoint or area centroid. Point pins are draggable teardrop markers.</li>
+    <li>Features can be edited (type, name, notes), redrawn (retaining typed fields until saved), moved via <em>Move</em> + click, hidden/shown and deleted. Reloading restores them from the server store.</li>
+  </ul>
+  <h3>15.2 Store, validation and API</h3>
+  <ul>
+    <li><strong>File:</strong> <code>data/research/manual_infrastructure.json</code> (schema 2) with <code>geometry_type</code> <code>point|line|polygon</code> and <code>coords</code> as <code>[[lat, lon], ...]</code>. Legacy lat/lon-only records still load as points. Limits: at most 2,000 records and 500 vertices per geometry.</li>
+    <li><strong>Validation:</strong> consecutive duplicates removed; an explicit polygon closing vertex stripped; a line needs ≥ 2 distinct points; a polygon needs ≥ 3 distinct points and ≥ 1 m²; missing coordinates rejected. PATCH with only <code>lat</code>/<code>lon</code> translates every vertex server-side; point, polyline midpoint and area-centroid anchors use the same equirectangular formulas in browser and server.</li>
+    <li><strong>Endpoints:</strong> <code>GET</code>/<code>POST /api/research/manual-infrastructure</code>, <code>PATCH</code>/<code>DELETE /api/research/manual-infrastructure/&lt;pin_id&gt;</code>.</li>
+  </ul>
+  <div class="accentbox"><p><strong>Never in the statistics.</strong> Manual annotations are excluded from every OSM count, chart, distance index and statistic. Every record and API response carries <code>included_in_statistics: false</code>. Adding, moving, editing or deleting them never changes the OSM snapshot counts, legend counts or any research figure, and manual shapes do not participate in crash-distance calculations. They are unverified user annotations, not OSM data or field-verified ground truth.</p></div>
+</section>
+
+<!-- ============================================================ 16. STATS -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">16</span><h2>Statistical methods</h2><span class="sub">Paired tests, FDR control, descriptive contrasts and labels</span></div>
+  <h3>16.1 Tests used</h3>
+  <table class="small-table">
+    <thead><tr><th>Method</th><th>Where</th><th>Rule / reading</th></tr></thead>
+    <tbody>
+      <tr><th>Two-sided paired Wilcoxon signed-rank</th><td>F2: 53 metrics across 21 matched pairs</td><td>Computed on within-pair differences; valid only when at least 5 pairs have a non-zero difference; otherwise “not tested” (low count). <code>scipy.stats.wilcoxon</code>.</td></tr>
+      <tr><th>Benjamini–Hochberg FDR</th><td>F2: family of 16 valid inferential tests</td><td>q-values computed within that 16-test family only. Nominal p &lt; 0.05 without q &lt; 0.05 is labelled “nominal only”.</td></tr>
+      <tr><th>Two-sided Mann–Whitney U</th><td>F2 crash-level contrast (inside vs outside hotspot circles)</td><td>Deaths per crash and severity; reported as descriptive separation only because groups are defined by the outcome (hotspot selection).</td></tr>
+      <tr><th>Chi-square category-mix</th><td>F2 crash-level; F4 selected infrastructure</td><td>Exploratory; reports df, p, and the share of expected cells below 5. Not used as confirmation.</td></tr>
+      <tr><th>Fisher-style descriptive counts, medians, means, IQR</th><td>All modules</td><td>Reported alongside tests; medians preferred for skewed distances.</td></tr>
+    </tbody>
+  </table>
+  <h3>16.2 How to read the labels</h3>
+  <ul>
+    <li><strong>Inferential</strong> — the 16 valid F2 paired tests (with BH q-values).</li>
+    <li><strong>Descriptive only</strong> — 21 F2 comparisons that are circular (15 POI rows used to define the urban/rural proxy) or contextual (6 rows: N1 length/nearest distance, area crash burden), plus the crash-level contrast.</li>
+    <li><strong>Not tested</strong> — 16 low-count F2 contrasts (&lt; 5 non-zero pairs): 15 infrastructure rows and one road-geometry row (<code>sharp_turns_ge_30deg</code>).</li>
+    <li><strong>Exploratory</strong> — category-mix chi-square tests in F2/F4.</li>
+    <li><strong>Unavailable</strong> — road width, median width, traffic volume, speed limits; never estimated.</li>
+  </ul>
+  <h3>16.3 Multiple comparisons example</h3>
+  <p>With 16 valid tests, a nominal 5% threshold would expect about 0.8 false positives by chance. BH-FDR orders the p-values and compares each to <code>(rank / 16) × 0.05</code>; the largest rank passing the step-up rule determines the q-values. In the current build five results pass (cropland <code>q = 0.000112</code>, built-up proxy <code>0.007328</code>, building share <code>0.007328</code>, road share <code>0.036532</code>, bridges within 1 km <code>0.047875</code>); four nominal-only results (grass share, foot overbridges within 500 m, vegetation proxy, bridges within 500 m) do not survive the correction and are shown as nominal only.</p>
+  <div class="note"><p><strong>No causal claims.</strong> Statistical significance here means the paired differences are unlikely under a symmetric-difference null; it does not identify what caused the crashes. Exposure (traffic, pedestrians, speed) is unmeasured.</p></div>
+</section>
+
+<!-- ============================================================ 17. IMAGERY -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">17</span><h2>Imagery on research maps</h2><span class="sub">Dated Esri Wayback releases vs current imagery</span></div>
+  <p class="lede">Research maps draw two things together: the year's OSM infrastructure snapshot and the year's dated satellite base imagery. Both follow the selected year, so switching years changes what the map shows beneath and above the crash data.</p>
+  <h3>17.1 Release table</h3>
+  <table class="small-table">
+    <thead><tr><th>Year</th><th class="num">Wayback release</th><th>Imagery date</th><th>Base layer used</th></tr></thead>
+    <tbody>
+      <tr><td>2015</td><td class="num">28163</td><td>2015-12-16</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2016</td><td class="num">18966</td><td>2016-12-20</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2017</td><td class="num">25521</td><td>2017-11-16</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2018</td><td class="num">23448</td><td>2018-12-14</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2019</td><td class="num">4756</td><td>2019-12-12</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2020</td><td class="num">29260</td><td>2020-12-16</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2021</td><td class="num">26120</td><td>2021-12-21</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2022</td><td class="num">45134</td><td>2022-12-14</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2023</td><td class="num">56102</td><td>2023-12-07</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2024</td><td class="num">16453</td><td>2024-12-12</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2025</td><td class="num">13192</td><td>2025-12-18</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>2026</td><td class="num">12718</td><td>2026-12-17</td><td>Dated Esri Wayback tiles</td></tr>
+      <tr><td>All built years / default</td><td class="num">—</td><td>—</td><td>Current Esri World Imagery</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Tile URL:</strong> <code>https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}</code> with maximum native zoom 17. <strong>Wayback tile reuse:</strong> Esri Wayback may HTTP-redirect a tile for an area whose imagery did not change to the earlier release that last updated that tile (e.g. an unchanged 2016 tile can resolve to release 28163); the request still carries that year's release URL. Nearby years can therefore look identical at low zoom — zoom in for the latest detail a release actually has.</p>
+  <h3>17.2 Which map follows which year</h3>
+  <table class="small-table">
+    <thead><tr><th>Map</th><th>Year control</th><th>Imagery + OSM snapshot behaviour</th></tr></thead>
+    <tbody>
+      <tr><th>F2 matched-pairs map</th><td>Map year chips (2015–2026) synced client-side</td><td>Year chip selects that year's imagery from the payload's <code>year_imagery</code> catalog and that year's OSM snapshot layers; controls and statistics stay fixed.</td></tr>
+      <tr><th>F3 tracked-sites map</th><td>Focus year filter</td><td>Focus year drives base imagery and the focus-year OSM snapshot; site markers stay at latest available year; every built year 2015–2026 has its own dated release, while a focus year with no built dataset (synthetic gap) would use current imagery with an explicit note.</td></tr>
+      <tr><th>F4 infrastructure map</th><td>Year selector + synced year chips</td><td>Selected year drives imagery and that year's OSM snapshot; missing crash year keeps all 12 layers and empties crash dots; missing snapshot falls back explicitly.</td></tr>
+      <tr><th>Compare map</th><td>Year chips above the map</td><td>Switches only the dated Wayback base imagery client-side between selected years; overlays fixed; no current-satellite option.</td></tr>
+    </tbody>
+  </table>
+  <p>Every map carries a badge stating the active imagery label, release/date or current/no-built-dataset reason, plus the OSM snapshot label. A legend/footer and an imagery note repeat the release and the tile-reuse caveat. Static assets and live-map iframes carry <code>?v=&lt;asset_version&gt;</code> cache busting so browsers pick up new code and maps after a deploy. Research maps keep the user's zoom and centre when only the year changes; they fit features only on first render or when a non-year filter changes.</p>
+</section>
+
+<!-- ============================================================ 18. LIMITS -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">18</span><h2>Data quality, limitations and ethics</h2><span class="sub">What the numbers can and cannot prove</span></div>
+  <div class="grid2">
+    <div class="card">
+      <h4>Crash data</h4>
+      <ul>
+        <li>All 12 study years 2015–2026 have built crash data, carried by 13 ready datasets because 2020 was uploaded twice (<code>2020-f50352</code> “2020” and <code>2020-3-f57b26</code> “2020 (3)”). A store missing a year would show it as an explicit “No built dataset” gap, never estimated or interpolated.</li>
+        <li>The 13 source files hold 1,813 rows; cleaning/dedupe inside each build produces 1,734 built crash records. Cross-dataset event dedupe (keep-first in ready order) removes the duplicate 2020 upload's 57 rows, and <code>_dedupe_hotspot_rows()</code> drops any later-dataset hotspot row within 1 km of an already-kept row for the same calendar year; research therefore uses <strong>1,677 crash records</strong>, with the duplicate 2020 contributing 0 events and 0 hotspot rows. Compare still lists both uploads separately and warns about overlap.</li>
+        <li>50 of the 1,677 research records lack trusted geocodes (3 in 2018, 1 in 2019, 20 in 2021, 12 in 2022, 6 in 2023, 1 in 2024, 7 in 2026) and are excluded from all spatial work; they remain in F1's aspatial classification totals and in crash-level row counts.</li>
+        <li>2026 is <code>2026-2df2a3</code> (“2026”): 353 crashes, 346 trusted spatial rows (7 untrusted), 477 deaths and 821 injuries, built with dated Wayback release 12718 (2026-12-17).</li>
+        <li>Reported crash locations are geocoded, not surveyed; geocode trust flags are honoured everywhere.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>OSM infrastructure</h4>
+      <ul>
+        <li>OSM is a mapped minimum, not a complete inventory. Mapping completeness cannot be field-verified here.</li>
+        <li>Railway crossings are restricted to N1-highway level crossings (shared node with a mapped railway way; divided-carriageway clusters within 100 m merged); a real crossing that is unmapped or disconnected cannot be counted.</li>
+        <li>U-turns combine tagged turning points and paired one-way N1 median crossovers; U-turns not mapped in either form cannot be counted.</li>
+        <li>POI name dedupe merges by name; differently named nearby duplicates may stay separate, and distinctly named facilities sharing a locality token are no longer merged.</li>
+        <li>Annual snapshots 2015–2025 come from Geofabrik extracts dated 1 January of the following year; older extracts have partial mapping and no OSM base timestamp in the header (filename date used).</li>
+        <li>Low-coverage types: U-turns, commercial areas, intersections, markets.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Statistics and matching</h4>
+      <ul>
+        <li>F2 is an observational contrast: 34 sites, 21 matched pairs; S06 and S23–S34 unmatched (the fixed control snapshot was built when only S01–S24 existed); paired tests exploratory; only 16 valid inferential tests, BH-FDR within that 16-test family (5 survive FDR, 4 nominal only); 21 comparisons descriptive only; 16 low-count contrasts not tested (15 infrastructure + <code>sharp_turns_ge_30deg</code>), leaving 21 descriptive; crash-level contrast is descriptive separation, not effect.</li>
+        <li>F2 crash-level p-values describe separation, not effect. Road width, median width, traffic volume and speed limits are unavailable rather than estimated.</li>
+        <li>F4 reports spatial associations only; category-mix chi-square is exploratory; trend ignores the year filter. Manual pins never enter distances or statistics.</li>
+        <li>F3 status labels describe presence in exported top lists and hotspot crash counts; “disappeared” does not prove safety.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Imagery, land cover and settings</h4>
+      <ul>
+        <li>Land-cover shares come from a pretrained segmentation model trained on other regions; labels are inferred and overlays should be checked before treating a share as a cause. U-turns and foot overbridges are not detected.</li>
+        <li>Urban/rural setting is an OSM POI proxy (≥ 3 POIs within 500 m), not an administrative class.</li>
+        <li>District matching in F2 relies on Nominatim reverse geocoding and cannot be field-verified beyond the returned district.</li>
+        <li>Manual annotations are unverified user notes, stored separately, at most 2,000 records / 500 vertices per geometry, and excluded from every OSM count and statistic.</li>
+        <li>The public site has no user accounts; access control is via ngrok basic auth or the host platform. Uploaded CSVs and generated maps may contain crash locations and should be shared appropriately.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="warn" style="margin-top:4mm;"><p><strong>Ethical use.</strong> This dashboard supports road-safety analysis; it is not a tool for blaming individuals or communities. Crash records are aggregates of reported incidents; outputs should be presented with the gaps and limitations above, and hotspot labels should never be presented as proof that a place is “unsafe” or “safe”.</p></div>
+</section>
+
+<!-- ============================================================ 19. REPRO -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">19</span><h2>Reproducing, testing and deployment</h2><span class="sub">Commands, tests, regeneration, public access</span></div>
+  <h3>19.1 Run locally</h3>
+  <pre><code>cd n1_hotspot_web
+./run.sh                          # or: ../n1env/bin/python3 app.py
+../n1env/bin/python3 app.py --no-browser --port 5005
+# open http://127.0.0.1:5005</code></pre>
+  <p>Dependencies: <code>requirements.txt</code> (Flask, pandas, numpy, scipy, requests, Pillow, etc.). Optional land-cover packages: <code>requirements-segmentation.txt</code> (torch, transformers). OSM snapshot regeneration additionally needs <code>osmium</code>.</p>
+  <h3>19.2 Tests</h3>
+  <pre><code>../n1env/bin/python3 -m unittest tests.test_research -v   # 88 tests
+node --check static/js/research_common.js static/js/research_compare.js \
+  static/js/research_trends.js static/js/research_infra.js</code></pre>
+  <p>The 88 tests cover classifier rules and cache safety, clustering and stable site numbering, status rules, dated-imagery descriptors and year-specific research map payloads, the per-year OSM snapshot loader (2015–2025 annual files, 2026 base, current vs year-specific vs explicit fallback, and F2/F3/F4 fallback payloads), duplicate-year hotspot-row dedupe, a synthetic gap/fallback store (<code>GapScenarioTests</code>: only 2015–2019 and 2026 built, 2020–2025 absent, all-years and missing-year views) so missing-year behaviour stays tested even though the live store has all 12 years built, N1-only railway-crossing filtering and 100 m dual-carriageway merging, U-turn crossover extraction and pairing, comma-address POI name matching, synthetic and production control-matching constraints, geometry-index precision and schema-2 counts, all four module payloads and filters, the hub, strict JSON responses (no NaN/Infinity), all research pages/APIs and existing pages/routes/assets, plus the manual-infrastructure store and API (CRUD round-trips, legacy point loading, vertex limits, normalisation, degenerate geometry rejection, server-side translation, separate-file persistence, OSM counts unchanged when manual shapes exist). Pure rule tests always run; production-data tests skip cleanly when <code>data/</code> is absent.</p>
+  <h3>19.3 Regenerate research snapshots</h3>
+  <pre><code># Base 2026 OSM snapshot (latest Bangladesh extract, ~6–10 min)
+../n1env/bin/python3 research_osm_fetch.py
+
+# Any annual snapshot (example 2020 from the 2021-01-01 extract)
+../n1env/bin/python3 research_osm_fetch.py \
+  --pbf bangladesh-210101.osm.pbf \
+  --out data/research/infrastructure_osm_2020.json
+
+# Matched control snapshot (reads road cache, OSM snapshot, cached land cover)
+../n1env/bin/python3 research_build_controls.py
+# flags: --no-landcover, --force-geocode, --landcover-limit N, --geocode-delay S</code></pre>
+  <h3>19.4 Public access and hosting</h3>
+  <ul>
+    <li><strong>Public tunnel:</strong> the live ngrok tunnel forwards to the local Flask server on port 5005 with basic auth. The app itself stays bound to <code>127.0.0.1</code>. A restart of <code>app.py</code> is what makes new Python code and newly built snapshot files live on both the local and public URLs.</li>
+    <li><strong>Render:</strong> repository <code>kazi343534/n1-hotspot-lab</code>, release tag <code>n1-data</code>; blueprint <code>render.yaml</code>; secrets via <code>GITHUB_TOKEN</code>; first boot restores datasets; uploads/rebuilds/deletes saved back automatically with a red “Retry save” banner on failure.</li>
+    <li><strong>Ports:</strong> <code>--port 5006</code> if 5005 is busy. <strong>Reset locally:</strong> stop the server and delete <code>data/datasets/</code> and <code>data/datasets.json</code> (keep <code>data/research/</code> snapshots if desired). <strong>Reset GitHub storage:</strong> deleting local data is not enough — delete datasets from the site or remove the <code>n1-data</code> release.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ APPENDIX A -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">A</span><h2>Appendix A — API reference</h2><span class="sub">Pages, JSON endpoints, parameters</span></div>
+  <h3>A.1 Pages</h3>
+  <table class="small-table">
+    <thead><tr><th>Route</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /</code></td><td>Archive home: dataset cards with thumbnails, metrics, status; Compare and Research links.</td></tr>
+      <tr><td><code>GET /upload</code></td><td>Upload form, year detection/splitting, build options, job progress.</td></tr>
+      <tr><td><code>GET /year/&lt;dataset_id&gt;</code></td><td>Per-year page: live map, satellite map, close-ups, crash log, trends, downloads, rebuild/delete.</td></tr>
+      <tr><td><code>GET /compare?ids=…</code></td><td>Compare page for the selected dataset ids.</td></tr>
+      <tr><td><code>GET /research</code></td><td>Research hub: coverage, source status, module cards, rules.</td></tr>
+      <tr><td><code>GET /research/accident-types</code></td><td>Module F1 page.</td></tr>
+      <tr><td><code>GET /research/hotspots-vs-controls</code></td><td>Module F2 page.</td></tr>
+      <tr><td><code>GET /research/hotspot-trends</code></td><td>Module F3 page.</td></tr>
+      <tr><td><code>GET /research/infrastructure</code></td><td>Module F4 page (map, tables, trend, manual infrastructure panel).</td></tr>
+      <tr><td><code>GET /health</code></td><td>Health check.</td></tr>
+    </tbody>
+  </table>
+  <h3>A.2 Core JSON endpoints</h3>
+  <table class="small-table">
+    <thead><tr><th>Method &amp; path</th><th>Parameters / body</th><th>Returns</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /api/datasets</code></td><td>—</td><td>Dataset index with status and metrics.</td></tr>
+      <tr><td><code>GET /api/datasets/&lt;id&gt;</code></td><td>—</td><td>One dataset's metadata and build summary.</td></tr>
+      <tr><td><code>PATCH /api/datasets/&lt;id&gt;</code></td><td><code>{label}</code></td><td>Renamed dataset (label only).</td></tr>
+      <tr><td><code>DELETE /api/datasets/&lt;id&gt;</code></td><td>—</td><td>Removes dataset source, outputs and index entry.</td></tr>
+      <tr><td><code>POST /api/upload</code></td><td>multipart CSV(s), build options, <code>split_by_year</code></td><td>Queued job(s) with id and detected years.</td></tr>
+      <tr><td><code>POST /api/sample</code></td><td>—</td><td>Seeds sample years 2015–2019.</td></tr>
+      <tr><td><code>POST /api/datasets/&lt;id&gt;/rebuild</code></td><td>build options</td><td>Queued rebuild job.</td></tr>
+      <tr><td><code>GET /api/jobs/&lt;job_id&gt;</code></td><td>—</td><td>Job status, percent, message, result dataset id.</td></tr>
+      <tr><td><code>GET /api/datasets/&lt;id&gt;/events</code></td><td>search / hotspot / reliability filters</td><td>Crash rows for the crash log.</td></tr>
+      <tr><td><code>GET /api/datasets/&lt;id&gt;/download.zip</code></td><td>—</td><td>ZIP of source + outputs.</td></tr>
+      <tr><td><code>GET /api/compare</code></td><td><code>ids</code> (comma list), <code>match_km</code> (0.2–20, default 2)</td><td>datasets, groups, chart, match_km, recurring (§8.5).</td></tr>
+      <tr><td><code>GET /api/compare/export</code></td><td><code>ids</code>, <code>match_km</code></td><td>CSV of the match table.</td></tr>
+      <tr><td><code>GET /api/store</code></td><td>—</td><td>GitHub storage state (enabled, last save, errors).</td></tr>
+      <tr><td><code>POST /api/store/retry</code></td><td>—</td><td>Retries uploading every dataset to the release.</td></tr>
+      <tr><td><code>GET /files/&lt;dataset_id&gt;/&lt;path&gt;</code></td><td>—</td><td>Serves generated outputs and previews.</td></tr>
+      <tr><td><code>GET /source/&lt;dataset_id&gt;.csv</code></td><td>—</td><td>Original uploaded CSV.</td></tr>
+    </tbody>
+  </table>
+  <h3>A.3 Research endpoints</h3>
+  <table class="small-table">
+    <thead><tr><th>Method &amp; path</th><th>Query / body</th><th>Returns</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /api/research/overview</code></td><td>—</td><td>Hub: 12-year catalog, module cards, source status, rules, counts.</td></tr>
+      <tr><td><code>GET /api/research/accident-types</code></td><td><code>year</code>, <code>district</code>, <code>category</code>, <code>hotspot</code></td><td>F1 classification table, category counts, severity, trend, district comparison, raw table.</td></tr>
+      <tr><td><code>GET /api/research/hotspots-vs-controls</code></td><td><code>district</code>, <code>section</code>, <code>setting</code></td><td>F2 headline, crash-level contrast, 21 pairs, comparisons, strata, map (all-years + <code>year_views</code> 2015–2026 with per-year imagery, infra layers, snapshot).</td></tr>
+      <tr><td><code>GET /api/research/hotspot-trends</code></td><td><code>year</code>, <code>status</code>, <code>district</code>, <code>section</code>, <code>only</code></td><td>F3 rankings, matrix, tracked trend, site profiles, map with focus-year imagery + OSM snapshot.</td></tr>
+      <tr><td><code>GET /api/research/infrastructure</code></td><td><code>year</code>, <code>district</code>, <code>category</code>, <code>hotspot</code>, <code>infra</code>, <code>threshold</code></td><td>F4 headline, infra table, by-category/district/hotspot, trend, map (12 layers, crashes, snapshot metadata, imagery), limitations, notes.</td></tr>
+      <tr><td><code>GET /api/research/manual-infrastructure</code></td><td>—</td><td>Manual pins/line/area records with <code>included_in_statistics: false</code>.</td></tr>
+      <tr><td><code>POST /api/research/manual-infrastructure</code></td><td><code>{geometry_type, type, name, notes, coords|lat/lon}</code></td><td>Created record.</td></tr>
+      <tr><td><code>PATCH /api/research/manual-infrastructure/&lt;pin_id&gt;</code></td><td>fields to update; <code>lat</code>/<code>lon</code> translates all vertices</td><td>Updated record.</td></tr>
+      <tr><td><code>DELETE /api/research/manual-infrastructure/&lt;pin_id&gt;</code></td><td>—</td><td>Deleted confirmation.</td></tr>
+    </tbody>
+  </table>
+  <p><small>All research JSON is strict JSON (no NaN/Infinity). Missing snapshots or years return explicit unavailable/fallback metadata rather than errors or invented values.</small></p>
+</section>
+
+<!-- ============================================================ APPENDIX B -->
+<section class="doc-section">
+  <div class="sec-head"><span class="num">B</span><h2>Appendix B — Constants, files and glossary</h2><span class="sub">Shared constants, project layout, key terms</span></div>
+  <h3>B.1 Shared research constants (<code>research_analysis.py</code>)</h3>
+  <table class="small-table">
+    <thead><tr><th>Constant</th><th>Value</th><th>Used by</th></tr></thead>
+    <tbody>
+      <tr><td><code>PERIOD_START</code> / <code>PERIOD_END</code></td><td>2015 / 2026</td><td>Year catalog and snapshot lookup window</td></tr>
+      <tr><td><code>INFRA_CURRENT_YEAR</code></td><td>2026</td><td>Base snapshot year</td></tr>
+      <tr><td><code>SITE_MATCH_KM</code></td><td>1.0 km</td><td>F2/F3 site matching</td></tr>
+      <tr><td><code>SITE_AREA_RADIUS_KM</code></td><td>1.0 km</td><td>F3 tracked-area crash counts</td></tr>
+      <tr><td><code>DECLINE_RATIO</code></td><td>0.8</td><td>F3 declining vs persistent status</td></tr>
+      <tr><td><code>URBAN_POI_500_THRESHOLD</code></td><td>3 POIs within 500 m</td><td>Urban/rural OSM proxy</td></tr>
+      <tr><td>Highway sections</td><td>north ≥ 23.25°N; central 22.90–23.25°N; south &lt; 22.90°N</td><td>F2 strata and control matching</td></tr>
+      <tr><td>Infrastructure catchments</td><td>250 m / 500 m / 1000 m</td><td>F2 feature counts (12 types × 3 = 36 metrics)</td></tr>
+      <tr><td>Crash-distance thresholds</td><td>100 m / 250 m / 500 m / 1000 m</td><td>F4 near flags and infra table</td></tr>
+      <tr><td>OSM type keys (12)</td><td>flyover, foot_overbridge, uturn, bridge, toll_plaza, intersection, railway_crossing, bus_stop, market, school, fuel_station, commercial_area</td><td>All research maps; F2/F4 counts; legend order</td></tr>
+      <tr><td>Context layers</td><td><code>_residential</code>, <code>_place_town</code></td><td>Urban/rural proxy only; not counted as infrastructure</td></tr>
+      <tr><td>Snapshot files</td><td>base: <code>infrastructure_osm.json</code>; annual: <code>infrastructure_osm_&lt;year&gt;.json</code></td><td><code>load_infrastructure</code></td></tr>
+    </tbody>
+  </table>
+  <h3>B.2 Project layout</h3>
+  <pre><code>n1_hotspot_web/
+├── app.py                    Flask app: store, jobs, upload, pages, Compare API
+├── hotspot_engine.py         build_hotspots(): clustering, maps, KML, build.json
+├── historical_imagery.py     year → Esri Wayback release + tile coverage check
+├── satellite_segmentation.py optional OpenEarthMap land-cover model + CLI
+├── github_store.py           restore/save dataset zips in a GitHub Release
+├── research_analysis.py      research rules + payloads (F1–F4, hub, snapshots)
+├── research_routes.py        research pages + /api/research/* routes
+├── research_manual_infra.py  separate manual point/line/area store
+├── research_osm_fetch.py     OSM PBF → infrastructure snapshot (--pbf/--out)
+├── research_build_controls.py matched non-hotspot N1 control sites
+├── docs/methodology.html     this document (source HTML)
+├── tests/test_research.py    88 unittest tests
+├── wsgi.py / render.yaml     production entry point / Render blueprint
+├── road_cache_N1.json        cached OSM N1 centreline
+├── sample_data/              n1_2015_2016.csv, n1_2012_2026_snapshot.csv
+├── templates/                base, index, upload, year, compare, research_*
+├── static/                   css/style.css, js/app|compare|year|research_*.js
+└── data/                     runtime (git-ignored)
+    ├── datasets.json
+    ├── datasets/&lt;id&gt;/source.csv + outputs/
+    └── research/             OSM snapshots (base + 2015–2025), controls,
+                              manual_infrastructure.json, caches</code></pre>
+  <h3>B.3 Glossary</h3>
+  <table class="small-table">
+    <thead><tr><th>Term</th><th>Meaning in this project</th></tr></thead>
+    <tbody>
+      <tr><th>Hotspot</th><td>A cluster of at least 2 crash events within the clustering radius; exported ranked by severity, top 7 by default.</td></tr>
+      <tr><th>Site (S01–S34)</th><td>A stable cross-year location that groups hotspot rows matched within 1 km; S01–S22 keep the 2015–2019 numbering, and newer-only sites S23–S34 are appended in chronological order.</td></tr>
+      <tr><th>Control (C01–C21) / pair (P01–P21)</th><td>A non-hotspot N1 location matched 1:1 to a hotspot site on district, highway section and urban/rural OSM proxy; the matched pair is the unit of F2 paired tests.</td></tr>
+      <tr><th>Tracked area</th><td>The fixed 1 km radius catchment around a site used by F3 to count crashes inside tracked sites in each year.</td></tr>
+      <tr><th>Trusted geocode</th><td>A crash location reliable enough for spatial analysis; untrusted rows are excluded from F2 crash-level, F3 area counts and F4 distances.</td></tr>
+      <tr><th>Mapped feature</th><td>A deduplicated physical OSM feature (one bridge, market, etc.) assembled from one or more raw OSM elements. “Mapped” counts are minimum mapped counts.</td></tr>
+      <tr><th>Raw / physical / removed</th><td>Raw = OSM elements before dedupe; physical = deduplicated features; removed = raw − physical (merged duplicates or component members).</td></tr>
+      <tr><th>Context point</th><td>Residential area or place/town point used only for the urban/rural proxy; not counted as infrastructure.</td></tr>
+      <tr><th>Snapshot kinds</th><td><code>current</code> (no year/all → base 2026), <code>year_specific</code> (year has its own snapshot file, including 2026 base), <code>fallback</code> (requested year has no file → base 2026 with an explicit reason).</td></tr>
+      <tr><th>Dated imagery / Wayback release</th><td>Esri World Imagery Wayback tile set identified by a release number and date, recorded in each build's <code>build.json</code> and used as the dated base map for that year.</td></tr>
+      <tr><th>BH-FDR q-value</th><td>Benjamini–Hochberg false-discovery-rate adjusted p-value, computed within the 16-test F2 inferential family.</td></tr>
+      <tr><th>Circular comparison</th><td>A comparison whose variable also defines the matching criterion (e.g. POI counts used in the urban/rural proxy); reported descriptively only.</td></tr>
+      <tr><th>Explicit gap</th><td>A year without a built crash dataset in a given store; shown as “No built dataset” with empty crash layers, never estimated or interpolated. The live store builds all 12 years 2015–2026; the gap path is exercised by the synthetic <code>GapScenarioTests</code>.</td></tr>
+      <tr><th>Duplicate-year dedupe</th><td><code>_dedupe_hotspot_rows()</code> keeps the first ready dataset's hotspot row per site and calendar year within 1 km and drops later-dataset rows; paired with keep-first event dedupe it stops a repeated upload (e.g. <code>2020-3-f57b26</code>) from contributing research events or hotspot rows while Compare still lists it.</td></tr>
+    </tbody>
+  </table>
+  <div class="footer-note"><span>N1 Hotspot Lab — Project Methodology · Prepared 26 December 2026</span><span>Source HTML: docs/methodology.html · Live data snapshot of the day</span></div>
+</section>
+
+</body>
+</html>

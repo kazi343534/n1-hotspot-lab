@@ -62,11 +62,13 @@ On Apple Silicon the model runs on the Metal GPU (MPS); otherwise it uses the
 CPU. A build checks the imports first, so a missing package never breaks the
 rest of the site.
 
-The local site is seeded with five years: **2015**, **2016**, **2017**,
+A fresh local site is seeded with five years: **2015**, **2016**, **2017**,
 **2018** and **2019**. They are marked “Sample” and can be deleted like any
-other dataset. This workspace also contains an uploaded **2026 incomplete**
-dataset, so the current research build covers 2015–2019 and 2026 (2020–2025
-remain unbuilt gaps).
+other dataset. This workspace's live store instead holds uploaded, non-sample
+datasets for **all 12 years 2015–2026** — 13 ready datasets in total, because
+2020 was uploaded twice (`2020-f50352` “2020” and `2020-3-f57b26` “2020 (3)”).
+The research build dedupes the repeated 2020 upload out of research events and
+hotspot rows while Compare still lists both uploads separately.
 
 ### Share a public link with ngrok (optional)
 
@@ -340,9 +342,13 @@ includes:
 
 **The Compare map uses each selected year's dated Esri Wayback base imagery.**
 The default base map is the dated Wayback release recorded in the latest
-selected dataset's `build.json` (with a single selected year, that year's own
-release: 2015 `28163`, 2016 `18966`, 2017 `25521`, 2018 `23448`, 2019 `4756`,
-2026 `12718` / 2026-12-17).
+selected dataset's `build.json`; with a single selected year, that year's own
+release. The live store carries a dated release for all 12 years: 2015 `28163`
+(2015-12-16), 2016 `18966` (2016-12-20), 2017 `25521` (2017-11-16), 2018
+`23448` (2018-12-14), 2019 `4756` (2019-12-12), 2020 `29260` (2020-12-16),
+2021 `26120` (2021-12-21), 2022 `45134` (2022-12-14), 2023 `56102`
+(2023-12-07), 2024 `16453` (2024-12-12), 2025 `13192` (2025-12-18) and 2026
+`12718` (2026-12-17).
 Chips above the map switch the base imagery client-side between the selected
 years without reloading the API, replacing hotspot overlays, or resetting your
 zoom and centre; the map has no current-satellite option. Hotspot circles,
@@ -358,7 +364,11 @@ actually has. Compare payload datasets (`/api/compare`) carry this same
 
 Matching is a comparison aid, not a statistical identity test. If uploaded
 datasets overlap (for example a 2015–2016 file plus separate 2015 and 2016
-files), totals will double-count those years.
+files), totals will double-count those years. The live store contains exactly
+such an overlap — `2020-f50352` (“2020”) and the repeated upload
+`2020-3-f57b26` (“2020 (3)”) — so Compare shows 13 rows for 12 calendar years
+and displays its overlap warning; the research suite dedupes duplicate-year
+events and hotspot rows instead.
 
 ---
 
@@ -390,11 +400,23 @@ missing infrastructure: `GET`/`POST /api/research/manual-infrastructure` and
 `data/research/manual_infrastructure.json`, not in the OSM snapshot, and every
 list/create/update/delete response carries `included_in_statistics: false`.
 
+A full project methodology PDF covering every module and the Compare section is
+at `docs/N1_Hotspot_Lab_Methodology.pdf` (source `docs/methodology.html`,
+rendered by `docs/build_methodology_pdf.py`).
+
 The window is 2015–2026, but a year only has content when a dataset for it has
-been built. The current production store has six built datasets: **2015–2019
-and 2026** (the 2026 dataset is the user-uploaded “2026 incomplete” build);
-**2020–2025 are shown as explicit gaps (“No built dataset”), never estimated or
-interpolated.**
+been built. The live production store has **all 12 years 2015–2026 built**,
+carried by **13 ready datasets** because 2020 was uploaded twice
+(`2020-3-f57b26`, label “2020 (3)”, alongside `2020-f50352`, label “2020”).
+The 13 source files hold 1,813 rows; cleaning/dedupe inside each build produces
+1,734 built crash records. Cross-dataset event dedupe (keep-first in ready
+order) removes the duplicate 2020 upload's 57 rows, and
+`_dedupe_hotspot_rows()` drops any later-dataset hotspot row within 1 km of an
+already-kept row for the same calendar year, so research uses **1,677 crash
+records** (duplicate 2020 contributes 0 events and 0 hotspot rows). A store
+missing a year still shows that year as an explicit gap (“No built dataset”),
+never estimated or interpolated; that gap/fallback behaviour is covered by the
+synthetic `GapScenarioTests`.
 
 ### 1. Accident-type classification
 
@@ -403,119 +425,182 @@ fixed, explainable rules into eight categories: pedestrian-related, head-on,
 rear-end, motorcycle-related, sideswipe/overtaking, loss of control/overturning,
 run-off-road, and other/mixed/unspecified. Ambiguous wording is not guessed:
 conflicting mechanism cues, generic collision wording, and missing values go to
-“other” with the reason recorded. In the current 2015–2019 + 2026 build, 339
-of 686 crashes (49.4%) carry a clear mechanism cue; 347 are other (15 mixed, 332
-unspecified; 0 empty), and the raw `accident_type` column has 191 unique values.
-The page shows raw wording, classification, cues/reasons, counts
+“other” with the reason recorded. In the current 2015–2026 research build (1,677 crashes after duplicate-year
+dedupe; 2,729 deaths, 4,526 injuries), 850 of 1,677 crashes (50.7%) carry a
+clear mechanism cue; 827 are other (37 mixed, 790 unspecified; 0 empty), and
+the raw `accident_type` column has 431 unique values. Category totals are:
+pedestrian-related 401 (530 deaths / 185 injuries), head-on 39 (73 / 144),
+rear-end 116 (167 / 314), motorcycle-related 81 (116 / 31), sideswipe/overtaking
+1 (0 / 2), loss of control/overturning 185 (300 / 1,223), run-off-road 27
+(76 / 247) and other 827 (1,467 / 2,380). District totals: Cumilla 550,
+Chattogram 461, Narayanganj 204, Feni 167, Munshiganj 149 and Dhaka 146.
+Classification is aspatial, so all 1,677 research crashes — including the 50
+with untrusted geocodes — take part here; the duplicate 2020 upload contributes
+0 events. The page shows raw wording, classification, cues/reasons, counts
 and percentages, severity by category, 2015–2026 trend, district comparison,
 and a searchable/sortable raw-value table. Filters: year, district, category,
 hotspot status.
 
 ### 2. Hotspots vs matched non-hotspot controls
 
-The current build clusters hotspot rows into **24 tracked sites** (`S01`–`S24`).
+After duplicate-year dedupe (`_dedupe_hotspot_rows`, keep-first per site and
+calendar year within 1 km), the current build clusters **82 hotspot-year rows**
+(5 in 2015 plus 7 in each of 2016–2026) into **34 tracked sites** (`S01`–`S34`).
 Site numbering is stable so the fixed control snapshot stays aligned: the 22
 historical sites (`S01`–`S22`) keep the 2015–2019 numbering and their
 2015–2019 weighted anchor centroids (also used for the matching section and
-urban/rural setting), while the two 2026-only sites are appended as `S23`
-Paduar Bazar and `S24` Atgram. Each site is matched 1:1 to a non-hotspot N1
+urban/rural setting), while newer-only sites are appended as `S23` Matuail,
+Jatrabari (Dhaka; 2023), `S24` Sanarpar (Narayanganj; 2020), `S25` Malikhil,
+Daudkandi (Cumilla; 2023), `S26` Harikhola, Chandina (Cumilla; 2020), `S27`
+Paduar Bazar (Cumilla; 2026), `S28` Miabazar (Cumilla; 2024), `S29` Atgram
+rastar matha (Cumilla; 2026), `S30` BSCIC Industrial Area (Feni; 2023–2024),
+`S31` Muhuriganj (Feni; 2024), `S32` Baratakia Rail Crossing, Mirsarai
+(Chattogram; 2022), `S33` Uttar Banshbaria, Banshbaria Union (Chattogram; 2025)
+and `S34` Kumira (Chattogram; 2025). Each site is matched 1:1 to a non-hotspot N1
 control in `data/research/control_sites.json` on the same district, highway
 section and urban/rural OSM proxy. Controls are resampled N1 centreline points
 more than 2 km from every historical hotspot and at least 2 km from one another.
 In the current build **21 pairs are matched** (`C01`–`C21`, `P01`–`P21`);
-**S06, S23 and S24 are unmatched** (`S06` because no candidate in its district
-passed Nominatim verification; `S23`/`S24` post-date the fixed control snapshot).
-A rough nearest-crash estimate is rejected when Nominatim contradicts the
-district; a candidate is never relabelled to the hotspot's district. All 21
-matched controls are Nominatim-verified and have `landcover_status = ok`. The
-fixed snapshot means new 2026 members nudge two combined site centroids
-slightly inside the original 2 km exclusion (`P06` C06–S07 is 1.88 km and `P10`
-C10–S11 is 1.95 km); all other pairs are at least 2 km apart and every pair
-still matches on district, section and setting. The 21 pairs cover districts
-Chattogram 4, Cumilla 10, Dhaka 1, Feni 2, Munshiganj 2 and Narayanganj 2;
-sections central 3, north 14 and south 4; settings rural 9 and urban 12.
+**S06 and S23–S34 are unmatched** (`S06` because no candidate in its district
+passed Nominatim verification; `S23`–`S34` post-date the fixed control snapshot,
+which was built from the 24 legacy sites). A rough nearest-crash estimate is
+rejected when Nominatim contradicts the district; a candidate is never
+relabelled to the hotspot's district. All 21 matched controls are
+Nominatim-verified and have `landcover_status = ok`. The fixed snapshot means
+newer members nudge combined site centroids closer than the original 2 km
+exclusion: among the 21 matched pairs the closest is `P06` C06–S07 at **1.84 km**
+(`P10` C10–S11 is 2.04 km, `P17` C17–S18 2.01 km, `P14` C14–S15 2.01 km); every
+pair still matches on district, section and setting. Legacy controls also sit
+under 2 km from a legacy site (`C01`–`S01` 1.95 km, `C04`–`S06` 1.76 km,
+`C06`–`S07` 1.84 km), and newer-only sites come closer still to existing
+controls (`C16`–`S30` 0.18 km, `C07`–`S25` 0.62 km, `C02`–`S24` 1.14 km,
+`C19`–`S32` 1.67 km); controls are at least 2.007 km apart (C04–C05). The 21
+pairs cover districts Chattogram 4, Cumilla 10, Dhaka 1, Feni 2, Munshiganj 2
+and Narayanganj 2; sections central 3, north 14 and south 4; settings rural 9
+and urban 12.
 
 The module compares **53 metrics** — 4 road-geometry, 36 infrastructure
 (12 types × 250/500/1000 m), 9 land-cover shares, 4 crash-burden figures — with
 two-sided paired Wilcoxon signed-rank tests on valid pair differences (at least
-5 non-zero pairs) and Benjamini–Hochberg FDR across the 18-test family.
-**18 inferential tests are valid; 7 have nominal p < 0.05 and 4 survive
+5 non-zero pairs) and Benjamini–Hochberg FDR across the **16-test family**.
+**16 inferential tests are valid; 9 have nominal p < 0.05 and 5 survive
 BH-FDR q < 0.05**:
 
-- lower cropland share (median 13.63% vs 40.88%, p = 0.000031, q = 0.000558);
-- higher mapped built-up proxy share (16.63% vs 5.56%, p = 0.000354, q = 0.003186);
-- higher mapped building share (8.26% vs 3.22%, p = 0.002151, q = 0.012906);
-- more mapped bridges within 1,000 m (median 1 vs 0, mean 1.143 vs 0.429,
-  p = 0.009033, q = 0.040648, 11 hotspots higher / 2 lower / 8 ties).
+- lower cropland share (median 11.80% vs 40.88%, p = 0.000007, q = 0.000112;
+  1 hotspot higher / 20 lower);
+- higher mapped built-up proxy share (14.26% vs 5.56%, p = 0.001154, q = 0.007328;
+  19 higher / 2 lower);
+- higher mapped building share (8.91% vs 3.22%, p = 0.001374, q = 0.007328;
+  18 higher / 3 lower);
+- higher road share (3.43% vs 2.38%, p = 0.009133, q = 0.036532;
+  13 higher / 8 lower);
+- more mapped bridges within 1,000 m (median 1 vs 0, mean 1.095 vs 0.429,
+  p = 0.014961, q = 0.047875, 11 hotspots higher / 3 lower / 7 ties).
 
-Three nominal-only results do **not** survive FDR at 18 tests: more mapped foot
-overbridges within 500 m (p = 0.015625, q = 0.05625, 7 hotspots higher / 0
-lower / 14 ties, 9 vs 1 features summed across the 21 pairs), higher grass
-share (25.76% vs 18.16%, p = 0.029015, q = 0.087045) and higher road share
-(2.97% vs 2.38%, p = 0.04208, q = 0.108206). Bridges within 500 m are just
-above the nominal threshold (p = 0.057129, q = 0.125). U-turns produce one
-valid test at 1 km (p = 1.0, 2 higher / 3 lower / 16 ties); the 250 m and 500 m
-U-turn rows are among 14 low-count contrasts (13 infrastructure rows and one
-road-geometry row) that have fewer than 5 non-zero pairs and are **not tested**.
-Twenty-one comparisons are **descriptive only**: 15 circular POI rows (bus stop,
-market, school, fuel station and commercial area are used to define the
-urban/rural setting) and 6 context rows (N1 length and nearest distance because
-hotspot points are crash centroids while controls lie on the centreline, plus
-four area crash-burden rows because hotspots were selected for crash
-clustering). Crash-level contrast uses the 682 trusted-geocode crashes: 230
-inside exported hotspot circles vs 452 outside (230.4 vs 155.3 deaths per 100
-crashes; 489.1 vs 236.7 injuries per 100; mean severity 11.8 vs 7.03;
-two-sided Mann–Whitney p < 0.001 for deaths per crash and severity;
-category-mix chi-square 12.23, df = 6, p = 0.05695, 14.3% of expected cells
-below 5). It is marked descriptive only because hotspots were selected for
+Four nominal-only results do **not** survive FDR at 16 tests: higher grass share
+(30.67% vs 18.16%, p = 0.021571, q = 0.057523; 16 higher / 5 lower), more mapped
+foot overbridges within 500 m (mean 0.381 vs 0.048, sum 8 vs 1, p = 0.03125,
+q = 0.070112, 6 hotspots higher / 0 lower / 15 ties), higher vegetation proxy
+share (57.66% vs 44.40%, p = 0.035056, q = 0.070112; 16 higher / 5 lower) and
+more mapped bridges within 500 m (mean 0.667 vs 0.190, sum 14 vs 4,
+p = 0.043701, q = 0.077691, 10 higher / 3 lower / 8 ties). Other valid tests are
+not significant — U-turns within 1 km (p = 1.0, 2 higher / 3 lower / 16 ties),
+foot overbridges within 1 km (p = 0.117, q = 0.188), bridges within 250 m
+(p = 0.183, q = 0.243), curvature (p = 0.585, q = 0.669), water share
+(p = 0.179, q = 0.243), tree share (p = 0.288, q = 0.354) and bare-land share
+(p = 0.765, q = 0.816). **16 low-count contrasts** have fewer than 5 non-zero
+pairs and are **not tested**: 15 infrastructure rows — `infra_flyover_250/500/1000m`,
+`infra_foot_overbridge_250m`, `infra_uturn_250/500m`,
+`infra_toll_plaza_250/500/1000m`, `infra_intersection_250/500/1000m` and
+`infra_railway_crossing_250/500/1000m` — and one road-geometry row
+(`sharp_turns_ge_30deg`, zero non-zero pairs). Twenty-one comparisons are
+**descriptive only**: 15 circular POI rows (bus stop, market, school, fuel
+station and commercial area are used to define the urban/rural setting) and 6
+context rows (N1 length and nearest distance because hotspot points are crash
+centroids while controls lie on the centreline, plus four area crash-burden rows
+because hotspots were selected for crash clustering). Crash-level contrast uses
+the 1,627 trusted-geocode crashes: 513 inside exported hotspot circles vs 1,114
+outside (986 vs 1,657 deaths; 1,990 vs 2,350 injuries; 467 vs 991 fatal crashes;
+192.2 vs 148.7 deaths per 100 crashes; 387.9 vs 211.0 injuries per 100; mean
+severity 9.65 vs 6.57; two-sided Mann–Whitney p < 0.001 for deaths per crash and
+severity; category-mix chi-square 13.06, df = 7, p = 0.07063, 12.5% of expected
+cells below 5). It is marked descriptive only because hotspots were selected for
 crash clustering and the outside group includes crashes near hotspots outside
 the exported circles; those p-values describe separation, not an inferential
-effect. Road width, median width, traffic volume and speed limits are **not
-available** and are listed explicitly as unavailable rather than estimated.
+effect. The 50 untrusted records are excluded. Road width, median width, traffic
+volume and speed limits are **not available** and are listed explicitly as
+unavailable rather than estimated.
 
 The matched-pairs map opens on **all built years** — 21 matched pairs (21
-hotspot sites shown), 21 controls, 21 pair links and 682 trusted crash dots —
+hotspot sites shown), 21 controls, 21 pair links and 1,627 trusted crash dots —
 and adds map-only year chips for 2015–2026 without changing the filters, tables
-or statistical tests. Built years switch the map client-side to that year’s
-active matched pairs and overlays: 2015 has 4 pairs / 5 ranked sites (S06
-unmatched) / 25 crashes; 2016 has 6 pairs / 7 ranked sites (S06 unmatched) /
-104 crashes; 2017–2019 have 7 pairs and 7 ranked sites each / 95, 97 and 98
-trusted crashes (the 2018 and 2019 builds have 100 and 99 rows with 3 and 1
-untrusted geocodes excluded); 2026 has 5 pairs / 7 ranked sites (S23 and S24
-unmatched) / 263 trusted crashes. 2020–2025 are explicit **“No built dataset”**
-views with empty pair, control, link and crash layers and nothing estimated.
-In a year view, hotspot rank, crashes, deaths, injuries, radius and land cover
-are year-specific — land cover uses that year’s ranked circle segmentation
-(`members[year].seg`). Matched controls were segmented once using the matched
-hotspot’s latest circle radius and imagery year, so control land cover in every
-year view is that same latest-matched value (for example C10 keeps 2019 imagery
-in the 2015 view) and is labelled **not year-specific**. Every map view draws
-all 12 mapped OSM infrastructure types with real point/line/polygon geometry,
-clickable feature popups, hover tooltips and a 12-item show/hide legend; OSM
-infrastructure comes from the dated snapshot and is not year-specific.
+or statistical tests. All 12 years are built, each with its own year-specific OSM
+snapshot (`snapshot_kind = "year_specific"`) and dated Wayback release, and the
+chips switch the map client-side to that year’s active matched pairs, snapshot
+layers and overlays:
 
-**Base imagery follows the map year on every research map (F2/F3/F4).** Each
-built year (2015–2019 and 2026) uses the dated Esri World Imagery Wayback tile
-URL recorded in its own `build.json` `imagery` block, so the satellite base
-changes when you switch years: 2015 release `28163` (2015-12-16), 2016 `18966`
-(2016-12-20), 2017 `25521` (2017-11-16), 2018 `23448` (2018-12-14), 2019
-`4756` (2019-12-12), 2026 `12718` (2026-12-17), served from
+| Year | Pairs | Hotspots shown | Untrusted | Mapped OSM features | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 2015 | 4 (P04, P10, P11, P21) | 5 | 0 | 537 | 25 crashes; S06 unmatched |
+| 2016 | 6 (P06, P07, P12, P15, P19, P20) | 7 | 0 | 613 | 104 crashes; S06 unmatched |
+| 2017 | 7 | 7 | 0 | 1,177 | 95 crashes |
+| 2018 | 7 | 7 | 3 | 1,294 | 100 rows, 97 trusted |
+| 2019 | 7 | 7 | 1 | 1,396 | 99 rows, 98 trusted |
+| 2020 | 5 (P01, P05, P06, P15, P16) | 7 | 0 | 1,428 | 57 crashes; S24, S26 unmatched |
+| 2021 | 7 | 7 | 20 | 1,438 | 92 rows, 72 trusted |
+| 2022 | 6 | 7 | 12 | 1,558 | 122 rows, 110 trusted; S32 unmatched |
+| 2023 | 4 (P01, P02, P03, P18) | 7 | 6 | 1,999 | 150 rows, 144 trusted; S23, S25, S30 unmatched |
+| 2024 | 4 (P03, P10, P15, P19) | 7 | 1 | 2,394 | 194 rows, 193 trusted; S28, S30, S31 unmatched |
+| 2025 | 4 (P02, P10, P16, P18) | 7 | 0 | 2,434 | 286 crashes; S06, S33, S34 unmatched |
+| 2026 | 5 (P06, P09, P15, P16, P20) | 7 | 7 | 2,531 | 353 rows, 346 trusted; S27, S29 unmatched |
+
+A view for a year with no built crash dataset (synthetic gap case) would keep
+that year's snapshot layers and leave pairs, controls, links and crashes empty;
+nothing is estimated. In a year view, hotspot rank, crashes, deaths, injuries,
+radius and land cover are year-specific — land cover uses that year’s ranked
+circle segmentation (`members[year].seg`). Matched controls were segmented once
+using the matched hotspot’s latest circle radius and imagery year, so control
+land cover in every year view is that same latest-matched value (for example
+C10 keeps 2019 imagery in the 2015 view and appears only in years when its
+hotspot is ranked) and is labelled **not year-specific**. The duplicate 2020
+upload (`2020-3-f57b26`) is deduped out before hotspot rows are assembled, so
+2020 has 5 pairs / 7 ranked sites / 57 crashes once. Every map view draws all 12
+mapped OSM infrastructure types with real point/line/polygon geometry, clickable
+feature popups, hover tooltips and a 12-item show/hide legend. OSM
+infrastructure follows the map year: every built-year view carries that year's
+own snapshot layers (`infrastructure_osm_<year>.json` for 2015–2025, the base
+2026 snapshot for 2026), the all-built-years/default view uses the base 2026
+snapshot, and a missing snapshot file falls back explicitly to 2026 with a
+reason; matched-pair statistics and control data stay on the fixed 2026
+OSM/control snapshot.
+
+**Base imagery follows the map year on every research map (F2/F3/F4).** Every
+built year 2015–2026 uses the dated Esri World Imagery Wayback tile URL recorded
+in its own `build.json` `imagery` block, so the satellite base changes when you
+switch years: 2015 release `28163` (2015-12-16), 2016 `18966` (2016-12-20),
+2017 `25521` (2017-11-16), 2018 `23448` (2018-12-14), 2019 `4756`
+(2019-12-12), 2020 `29260` (2020-12-16), 2021 `26120` (2021-12-21), 2022
+`45134` (2022-12-14), 2023 `56102` (2023-12-07), 2024 `16453` (2024-12-12),
+2025 `13192` (2025-12-18), 2026 `12718` (2026-12-17), served from
 `https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}`
-(max native zoom 17). Esri Wayback may HTTP-redirect a tile for an area whose
+(max native zoom 17). All 13 ready datasets (2020 twice) carry
+`imagery.status = ok`. Esri Wayback may HTTP-redirect a tile for an area whose
 imagery did not change to the earlier release that last updated that tile (for
 example, an unchanged 2016 tile can resolve to release `28163`); this is normal
 Wayback behaviour, while the request still carries that year's own release URL.
-The all-built-years view and years without a built dataset (2020–2025) use
-current Esri World Imagery — no historical map is fabricated for missing years. A badge on each map states the active imagery
-label, release/date or current/no-built-dataset reason, and that the OSM
-markers are a dated snapshot (not year-specific); the Leaflet base-layer
-control name also reflects the active imagery. The 12 OSM infrastructure
-layers are still drawn with the same real geometry, colors and clickable
-details in every year, because only one dated OSM snapshot exists — year-to-year
-physical change is inspected in the dated satellite imagery beneath the shared
-overlay. F2 switches imagery client-side with its year chips (no extra API
-request) from the payload's `year_imagery` catalog; F3 uses the focus year
-selected in its filter; F4 uses its synced year chips/selector (`map.imagery`).
+The all-built-years view uses current Esri World Imagery, and a year without a
+built dataset (synthetic gap case) would also use current imagery with an
+explicit no-dataset note — no historical map is fabricated for missing years. A
+badge on each map states the active imagery label, release/date or
+current/no-dataset reason, and the active OSM snapshot label and kind
+(year-specific or explicit fallback); the Leaflet base-layer control name also
+reflects the active imagery. The 12 OSM infrastructure layers are drawn with
+real geometry, colors and clickable details from the selected year's own
+snapshot, so switching years changes both the satellite base and the
+infrastructure above it. F2 switches imagery and layers client-side with its
+year chips (no extra API request) from the payload's `year_imagery` catalog and
+per-year `infra_layers`; F3 uses the focus year selected in its filter; F4 uses
+its synced year chips/selector.
 
 **Switching years on F2/F3/F4 keeps your current zoom and centre.** A research
 map fits its features only on first render or when a non-year filter changes
@@ -529,37 +614,48 @@ browsers load the updated map code and generated maps after a deploy.
 
 ### 3. Year-by-year hotspot change and ranking
 
-Hotspot rows are matched across years within 1 km into 24 sites and 40
-hotspot-year rows, keeping at most one row per site per year. A site's status
-is computed at the latest available year from its presence in the exported top
-list and its hotspot crash count versus its peak. In the current build the
-built years have 5, 7, 7, 7, 7 hotspots in 2015–2019 and 7 in 2026; at the
-latest year 2026, 3 sites are persistent (`S10`, `S11`, `S16`), 0 declining, 4
-emerging (`S07`, `S08`, `S23`, `S24`) and 17 disappeared. Comparing the 2026 and
-previous available 2019 rankings, `S07`, `S08`, `S23` and `S24` are new and
-`S14`, `S15`, `S17` and `S18` dropped out. The tracked 1 km area around all
-sites held 126 of the 263 trusted geocoded N1 crashes in 2026 (**47.9%**; 2026
-has no untrusted rows). Across the built years the tracked-area counts are 15,
-52, 57, 55, 54 and 126, against N1 spatial totals 25, 104, 95, 97, 98 and 263
-(2018 had 3 untrusted geocodes and 2019 had 1, excluded from both numerator
-and denominator and reported on the page). The focus tracked-area count/share
-respects the current site filters (`district`, `section`, `status`, `only`),
-while exported rankings stay global. The page includes yearly rankings for all
-12 years (6 as “No built dataset”), a Location × Year matrix, a
-tracked-versus-N1 trend, status definitions and a click-through site profile
-drawer (yearly table, area vs hotspot chart, land cover, infrastructure, road
-geometry, crash categories). The tracked-sites map also draws all 12 mapped
-OSM infrastructure layers from the dated snapshot with real point/line/polygon
-geometry, clickable popups and the same 12-item legend, restacked underneath
-the tracked site markers and radius circles. Its base imagery follows the focus
-year selected in the year filter: 2015–2019 and 2026 use that year’s dated Esri
-Wayback tiles (for example 2015 release `28163`, 2026 release `12718`), while
-2020–2025 have no built dataset and use current Esri imagery with an explicit
-no-dataset note; tracked sites and radius circles remain at the latest
-available year.
-**“Disappeared” only means the site is not in the latest exported top list; it
-is not proof of safety**, and the site's real 1 km area crash counts stay
-visible.
+After duplicate-year dedupe (`_dedupe_hotspot_rows`, keep-first per site and
+calendar year within 1 km), hotspot rows are matched across years within 1 km
+into **34 sites and 82 hotspot-year rows** (5 rows in 2015 plus 7 in each of
+2016–2026), keeping at most one row per site per year. A site's status is
+computed at the latest available year from its presence in the exported top list
+and its hotspot crash count versus its peak. In the current build the built
+years have 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 hotspots in 2015–2026 (the
+duplicate 2020 upload contributes 0 rows). At the latest year 2026, 1 site is
+persistent (`S17` Mohipal), 0 declining, 6 emerging (`S07`, `S10`, `S16`,
+`S21`, `S27`, `S29`) and 27 disappeared. Comparing the 2026 and previous
+available 2025 rankings, `S07`, `S10`, `S16`, `S21`, `S27` and `S29` are new and
+`S02`, `S06`, `S11`, `S19`, `S33` and `S34` dropped out. The 2026 focus has 353
+N1 rows, 346 trusted spatial (7 untrusted), 477 deaths and 821 injuries; the
+tracked 1 km area around all sites held 206 of the 346 trusted geocoded N1
+crashes (**59.5%**; 304 deaths, 542 injuries). Across the built years the
+tracked-area counts are 17, 56, 60, 64, 66, 43, 41, 72, 83, 104, 146 and 206,
+against N1 spatial totals 25, 104, 95, 97, 98, 57, 72, 110, 144, 193, 286 and 346
+(N1 all-row totals 25, 104, 95, 100, 99, 57, 92, 122, 150, 194, 286 and 353;
+untrusted rows 0, 0, 0, 3, 1, 0, 20, 12, 6, 1, 0 and 7 are excluded from both
+numerator and denominator and reported on the page). The focus tracked-area
+count/share respects the current site filters (`district`, `section`, `status`,
+`only`), while exported rankings stay global. The page includes yearly rankings
+for all 12 built years 2015–2026 (a store missing a year would show “No built
+dataset” for it), a Location × Year matrix, a tracked-versus-N1 trend, status
+definitions and a click-through site profile drawer (yearly table, area vs
+hotspot chart, land cover, infrastructure, road geometry, crash categories). The
+tracked-sites map also draws all 12 mapped OSM infrastructure layers from the
+focus year's OSM snapshot with real point/line/polygon geometry, clickable
+popups and the same 12-item legend, restacked underneath the tracked site
+markers and radius circles. The map and payload follow the focus year: all 12
+layers come from the focus year's own OSM snapshot (2015–2025 annual files, 2026
+base; every focus year in the live store resolves `snapshot_kind =
+"year_specific"`, explicit fallback if a file is absent) and set
+`map.all_infra_mapped_total` and `map.infra_snapshot` (default 2026: 2,531
+mapped features). Its base imagery follows the focus year selected in the year
+filter: every built year 2015–2026 uses that year’s dated Esri Wayback tiles
+(2015 release `28163` … 2026 release `12718`), while a focus year with no built
+dataset (synthetic gap case) would use current Esri imagery with an explicit
+no-dataset note; tracked sites and radius circles remain at the latest available
+year. **“Disappeared” only means the site is not in the latest exported top
+list; it is not proof of safety**, and the site's real 1 km area crash counts
+stay visible.
 
 ### 4. Accident type and road-infrastructure relationships
 
@@ -578,6 +674,25 @@ provenance: PBF `bangladesh-261216.osm.pbf` (356,362,755 bytes, SHA-256
 `8bd43207c279fd61778b1a0daf92d4c9a78c7fb4bf2daf3cb0bc121c62d2a300`,
 OSM base timestamp `2026-12-16T21:21:18Z`, replication sequence 4971, osmium
 1.16.0), © OpenStreetMap contributors, ODbL 1.0.
+
+**Every year 2015–2025 has its own dated OSM snapshot.** To let the maps show
+historical infrastructure, each year `Y` uses the Geofabrik Bangladesh extract
+dated 1 January of `Y+1` (the end-of-year state), written to
+`data/research/infrastructure_osm_<Y>.json` by the same scanner
+(`bangladesh-160101.osm.pbf` → 2015, …, `bangladesh-260101.osm.pbf` → 2025);
+2026 keeps the base snapshot above, unchanged. Each annual file carries the same
+12 layers, schema, corridor filter, dedupe rules and provenance fields, and may
+legitimately have a mapped count of 0 for a type (for example railway crossings
+in 2015–2017). Labels read “OSM Y snapshot · Geofabrik extract <date>” for
+Y &lt; 2020 and “OSM Y snapshot · OSM data <date>” for Y ≥ 2020; the base/current
+label is “Current OSM snapshot (2026) · OSM data 2026-12-16”. If a requested
+year's file is absent the loader returns the 2026 base with
+`snapshot_kind = "fallback"`, `is_year_specific = false` and an explicit
+`snapshot_fallback_reason` that the UI shows. On F4 the selected year's snapshot
+drives the map layers, `all_infra_mapped_total`, proximity tables, crash
+distances, `near` flags and the trend's distances and near counts; `all`
+(default) uses the base 2026 snapshot. The default figures below are therefore
+base-2026 figures. Manual annotations stay separate from every snapshot and statistic.
 
 **Railway crossings are restricted to the N1 highway itself.** A
 `railway=level_crossing` node is retained only when the same node is shared by
@@ -626,55 +741,74 @@ named nearby POIs are distinct physical places.
 For every trusted crash, straight-line great-circle distance to the nearest
 mapped feature of each type is computed from real point/line/polygon geometry,
 not from feature centroids; a crash inside a mapped polygon has distance 0
-(only 3 crash–type pairs are zero, all crashes inside mapped intersection
-polygons). Representative label coordinates are computed from geometry (polygon
-area centroid, polyline half-length midpoint or point; multipart features
-weighted by area/length), while every distance query uses the full geometry.
+(6 crash–type pairs across the 12 types: 5 crashes inside mapped intersection
+polygons and 1 inside a school polygon). Representative label coordinates are
+computed from geometry (polygon area centroid, polyline half-length midpoint or
+point; multipart features weighted by area/length), while every distance query
+uses the full geometry.
 
-The page uses thresholds of 100 m, 250 m, 500 m and 1 km. Spatial statistics
-use the 682 crashes with trusted geocodes (4 untrusted records are excluded and
-shown as excluded). Default view: markets within 500 m hold 412 of 682 crashes
-(60.4%, 736 deaths, 1,128 injuries); their category-mix difference is
-exploratory and not significant (chi-square 5.36, df = 6, p = 0.49911; 0.0% of
-expected cells below 5). Median nearest distance is 0.342 km for markets,
-0.438 km for bus stops, 0.422 km for schools, 0.447 km for fuel stations,
-0.686 km for bridges, 1.609 km for foot overbridges, 12.034 km for U-turns
-(IQR 3.1–27.757 km) and 40.861 km for railway crossings (IQR 18.373–56.617 km).
-At 500 m, 412 crashes are near a mapped market, 376 near a school, 363 near a
-fuel station, 354 near a bus stop, 285 near a bridge, 187 near a foot
-overbridge, 42 near a U-turn, 31 near a commercial area, 29 near a toll plaza,
-63 near an intersection, 15 near a flyover and 4 near a railway crossing; at
-1 km, 68 crashes are near a mapped U-turn and 14 near a railway crossing
-(mapped feature counts across the 12 types: 360 markets, 876 schools, 346 fuel
-stations, 409 bus stops, 209 bridges, 99 foot overbridges, 14 U-turns, 28
-commercial areas, 10 toll plazas, 169 intersections, 8 flyovers and 3 railway
-crossings). No crash lies within 250 m of a retained railway crossing; the 4
-crashes within 500 m (11 deaths) occurred in 2016 (2 crashes, 7 deaths), 2017
-(1 crash, 3 deaths) and 2026 (1 crash, 1 death), in Cumilla (3 crashes, 8
-deaths) and Chattogram (1 crash, 3 deaths), and 14 crashes (51 deaths, 40
-injuries) lie within 1 km. The page has an infrastructure table across all four
-thresholds, category/district/hotspot breakdowns, a 2015–2026 trend (trusted
-spatial crashes only: 2015–2019 and 2026 totals 25, 104, 95, 97, 98 and 263;
-near-market-500 m 16, 57, 59, 54, 67, gaps for 2020–2025 and 159 in 2026;
-near-railway-500 m 0, 2, 1, 0, 0, gaps and 1 in 2026; the year filter is not
-applied to the trend, while district, category and hotspot filters are), a
-Leaflet map, and low-coverage warnings. The map has interactive year chips
-synced to the year selector (built 2015–2019 and 2026, and explicit “No built
-dataset” 2020–2025 states); the map title and caption state the active year,
-and a missing year keeps all 12 mapped infrastructure layers while crash dots
-stay empty. Base imagery also follows the map year: built years use their own
-dated Esri Wayback tile URL (2015 `28163` / 2015-12-16, 2016 `18966` /
-2016-12-20, 2017 `25521` / 2017-11-16, 2018 `23448` / 2018-12-14, 2019 `4756` /
-2019-12-12, 2026 `12718` / 2026-12-17), while the all-built-years view and
-2020–2025 use current Esri World Imagery; manual pins are drawn on top in every
-year and remain excluded from OSM counts and statistics. The map shows **all 12
-infrastructure types at once** in distinct colours (2,531 mapped features plus
-449 context points = 2,980) with a legend below the map carrying exactly 12
-items, each with a checkbox and clickable count. All vector layers share one
-Leaflet canvas with a 5 px hit tolerance so thin lines, polygon boundaries,
-rounded markers and crash dots are reliably clickable; the selected type is
-restacked above the crash dots, and crash layers sit in the Leaflet layer
-control.
+The page uses thresholds of 100 m, 250 m, 500 m and 1 km. The default all-years
+view has 1,677 crashes in view and spatial statistics use the **1,627 crashes
+with trusted geocodes** (50 untrusted records are excluded and shown as
+excluded); the duplicate 2020 upload contributes 0 events. Default view:
+markets within 500 m hold 932 of 1,627 crashes (57.3%, 1,512 deaths, 2,233
+injuries); their category-mix difference is exploratory (chi-square 14.96,
+df = 7, p = 0.03649; 12.5% of expected cells below 5). Median nearest distance
+is 0.396 km for fuel stations, 0.414 km for schools, 0.415 km for markets,
+0.477 km for bus stops, 0.713 km for bridges, 1.533 km for foot overbridges,
+10.337 km for U-turns (IQR 2.357–27.131 km) and 47.623 km for railway crossings
+(IQR 21.481–60.102 km; mean 42.444 km). At 500 m, 932 crashes are near a mapped
+market, 911 near a fuel station, 891 near a school, 832 near a bus stop, 658
+near a bridge, 447 near a foot overbridge, 176 near an intersection, 135 near a
+U-turn, 66 near a toll plaza, 62 near a commercial area, 45 near a flyover and
+5 near a railway crossing; at 1 km, 1,290 are near a fuel station, 1,172 near a
+school, 1,169 near a market, 1,105 near a bus stop, 1,003 near a bridge, 655
+near a foot overbridge, 340 near an intersection, 199 near a U-turn, 137 near a
+commercial area, 130 near a toll plaza, 56 near a flyover and 20 near a railway
+crossing (mapped feature counts across the 12 types: 360 markets, 876 schools,
+346 fuel stations, 409 bus stops, 209 bridges, 99 foot overbridges, 14 U-turns,
+28 commercial areas, 10 toll plazas, 169 intersections, 8 flyovers and 3 railway
+crossings). No crash lies within 250 m of a retained railway crossing; the 5
+crashes within 500 m (13 deaths, 10 injuries, 5 fatal crashes; 1 in a hotspot)
+occurred in 2016 (2 crashes, 7 deaths), 2017 (1, 3), 2021 (1, 2) and 2026 (1, 1),
+in Cumilla (3) and Chattogram (2); 20 crashes (62 deaths, 51 injuries, 20 fatal,
+5 in hotspots) lie within 1 km. The page has an infrastructure table across all
+four thresholds, category/district/hotspot breakdowns, a 2015–2026 trend
+(trusted spatial crashes only: totals 25, 104, 95, 97, 98, 57, 72, 110, 144,
+193, 286 and 346 for 2015–2026; near-market-500 m 16, 57, 59, 54, 67, 29, 38,
+59, 77, 110, 160 and 206; near-railway-500 m 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0 and
+1, with railway near-500 deaths 0, 7, 3, 0, 0, 0, 2, 0, 0, 0, 0 and 1 and
+injuries 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0 and 0; these default figures use the
+base 2026 snapshot — selecting another year recomputes the distances and near
+counts from that year's own OSM snapshot. The year filter is not applied to the
+trend, while district, category and hotspot filters are), a Leaflet map, and
+low-coverage warnings. The map has interactive year chips synced to the year
+selector (all 12 years 2015–2026 are built and selectable; a store missing a
+year would show an explicit “No built dataset” state); the map title and
+caption state the active year, and a missing crash year would keep all 12 mapped
+infrastructure layers from its own annual OSM snapshot while crash dots stay
+empty. OSM infrastructure follows the selected year (2015–2025 annual files,
+2026 base; `all` uses the 2026 base; every year view in the live store resolves
+`snapshot_kind = "year_specific"` and missing snapshot files are explicit
+fallbacks), and a year with no built crash dataset would still draw its own
+snapshot. Base imagery also follows the map year: every built year 2015–2026
+uses its own dated Esri Wayback tile URL (2015 `28163` / 2015-12-16, 2016
+`18966` / 2016-12-20, 2017 `25521` / 2017-11-16, 2018 `23448` / 2018-12-14,
+2019 `4756` / 2019-12-12, 2020 `29260` / 2020-12-16, 2021 `26120` / 2021-12-21,
+2022 `45134` / 2022-12-14, 2023 `56102` / 2023-12-07, 2024 `16453` / 2024-12-12,
+2025 `13192` / 2025-12-18, 2026 `12718` / 2026-12-17), while the all-years view
+uses current Esri World Imagery and a year with no built dataset (synthetic gap)
+would use current imagery with an explicit note; manual pins are drawn on top in
+every year and remain excluded from OSM counts and statistics. The map shows
+**all 12 infrastructure types at once** in distinct colours (in the default
+all-years view, the base snapshot's 2,531 mapped features plus 449 context
+points = 2,980; 2015–2025 draw their own snapshot's mapped counts 537, 613,
+1,177, 1,294, 1,396, 1,428, 1,438, 1,558, 1,999, 2,394 and 2,434 in the same 12
+layers) with a legend below the map carrying exactly 12 items, each with a
+checkbox and clickable count. All vector layers share one Leaflet canvas with a
+5 px hit tolerance so thin lines, polygon boundaries, rounded markers and crash
+dots are reliably clickable; the selected type is restacked above the crash
+dots, and crash layers sit in the Leaflet layer control.
 
 - **Click any mapped OSM feature** (point, line or polygon) to open a popup with
   its name — or an explicit `Unnamed <type>` title plus a no-name note when OSM
@@ -779,6 +913,21 @@ deployment) rather than committed:
 ../n1env/bin/python3 research_osm_fetch.py
 # or: ../n1env/bin/python3 research_osm_fetch.py --pbf /path/to/bangladesh-261216.osm.pbf --out /path/to/output.json
 
+# 1b) Annual OSM snapshots 2015–2025 -> data/research/infrastructure_osm_<year>.json
+#     Year Y uses the Geofabrik extract dated 1 January of Y+1 (end-of-year
+#     state): bangladesh-<YY+1>0101.osm.pbf -> infrastructure_osm_<Y>.json.
+#     The 2026 view reuses infrastructure_osm.json above; do not overwrite it
+#     with a January extract. Each build takes several minutes and uses about
+#     1 GB of RAM, so run at most two extracts concurrently on an 8 GB machine.
+for y in 2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025; do
+  yy=$(printf '%02d' $(( (y + 1) % 100 )))
+  curl -sSL -o "bangladesh-${yy}0101.osm.pbf" \
+    "https://download.geofabrik.de/asia/bangladesh-${yy}0101.osm.pbf"
+  ../n1env/bin/python3 research_osm_fetch.py \
+    --pbf "bangladesh-${yy}0101.osm.pbf" \
+    --out "data/research/infrastructure_osm_${y}.json"
+done
+
 # 2) Matched control sites -> data/research/control_sites.json (+ caches)
 #    Reads road_cache_N1.json, the OSM snapshot and existing hotspot land cover;
 #    uses cached Nominatim responses and cached control segmentation.
@@ -798,41 +947,63 @@ hub shows the source status.
 ../n1env/bin/python3 -m unittest tests.test_research -v
 ```
 
-82 `unittest` tests cover the classifier rules and cache safety, clustering and
+88 `unittest` tests cover the classifier rules and cache safety, clustering and
 stable site numbering, status rules, dated-imagery descriptors and year-specific
-research map payloads, N1-only railway-crossing filtering and 100 m dual-carriageway
-merging, U-turn crossover extraction/pairing and comma-address POI name
-matching, synthetic and production control-matching constraints,
-polygon-centroid/representative-point precision and snapshot schema-2 counts
-and geometry grounding, all four module payloads (including the all-type F4
-map layers, curated feature tags/name variants and crash-to-N1 rail proximity)
-and filters, the hub, strict JSON responses, all five research pages/APIs and
-the existing pages/routes/assets, plus the manual-infrastructure store and API
-(point/line/area create-read-update-delete round-trips, legacy point loading,
-vertex limits, duplicate/closing-vertex normalisation, degenerate geometry
-rejection, server-side translation and anchor consistency, separate-file
-persistence, OSM payload/counts unchanged when manual shapes exist, and the F4
-HTML/JS/CSS hooks). Pure rule tests always run; production-data tests skip
-cleanly when `data/` is absent.
+research map payloads, the per-year OSM snapshot loader (2015–2025 annual files,
+2026 base, `current` vs `year_specific` vs explicit fallback metadata and
+F2/F3/F4 fallback payloads), duplicate-year hotspot-row dedupe
+(`_dedupe_hotspot_rows` drops later-dataset rows within 1 km per site/year and
+keep-first event dedupe removes the repeated 2020 upload from research), a
+synthetic gap/fallback store (`GapScenarioTests`: only 2015–2019 and 2026 built,
+2020–2025 absent, all-years and missing-year views) so missing-year behaviour
+stays tested even though the live store builds all 12 years, N1-only
+railway-crossing filtering and 100 m dual-carriageway merging, U-turn crossover
+extraction/pairing and comma-address POI name matching, synthetic and production
+control-matching constraints, polygon-centroid/representative-point precision
+and snapshot schema-2 counts and geometry grounding, all four module payloads
+(including the all-type F4 map layers, curated feature tags/name variants and
+crash-to-N1 rail proximity) and filters, Compare (13 ready datasets including
+the duplicate 2020 upload, each with its own dated imagery descriptor), the hub,
+strict JSON responses, all five research pages/APIs and the existing
+pages/routes/assets, plus the
+manual-infrastructure store and API (point/line/area
+create-read-update-delete round-trips, legacy point loading, vertex limits,
+duplicate/closing-vertex normalisation, degenerate geometry rejection,
+server-side translation and anchor consistency, separate-file persistence, OSM
+payload/counts unchanged when manual shapes exist, and the F4 HTML/JS/CSS hooks).
+Pure rule tests always run; production-data tests skip cleanly when `data/` is
+absent.
 
 ### Data limitations
 
-- The current production store has built datasets for **2015–2019 and 2026**
-  (the 2026 dataset is the user-uploaded “2026 incomplete” build); 2020–2025
-  are explicit gaps. `sample_data/n1_2012_2026_snapshot.csv` is for temporary
-  tests and is never loaded as production data.
-- Four of 686 crash records lack trusted geocodes (3 in 2018 and 1 in 2019) and
-  are excluded from all spatial work (F2 crash-level, F3 area counts and
-  shares, F4); they remain in F1's aspatial classification totals. Crash-record
-  deduplication removed 0 records in the current build. The 2026 “incomplete”
-  dataset contributes 263 crashes, all with trusted geocodes; one 2026 row
-  carries a geocode far outside the N1 corridor (2.78°N, 91.57°E), so it stays
-  in 2026 spatial denominators and distance means/maxima but lies near no
-  mapped feature and does not change near-feature counts.
-- The OSM infrastructure snapshot is a single dated extract (OSM base
-  `2026-12-16T21:21:18Z`, fetched `2026-12-21T07:42:29+00:00`) with partial
+- The live production store has built datasets for **all 12 years 2015–2026**
+  (13 ready datasets, because 2020 was uploaded twice: `2020-f50352` “2020” and
+  `2020-3-f57b26` “2020 (3)”). The 13 source files hold 1,813 rows; each build's
+  cleaning/dedupe produces 1,734 built crash records. Cross-dataset event dedupe
+  (keep-first in ready order) removes the duplicate 2020 upload's 57 rows, and
+  `_dedupe_hotspot_rows()` drops any later-dataset hotspot row within 1 km of an
+  already-kept row for the same calendar year, leaving **1,677 research
+  crash records** (duplicate 2020 contributes 0 events and 0 hotspot rows).
+  Compare still lists each upload separately and warns about the overlap. A
+  store missing a year would show it as an explicit “No built dataset” gap; the
+  gap/fallback path is covered by the synthetic `GapScenarioTests`.
+  `sample_data/n1_2012_2026_snapshot.csv` is for temporary tests and is never
+  loaded as production data.
+- 50 of the 1,677 research records lack trusted geocodes (3 in 2018, 1 in 2019,
+  20 in 2021, 12 in 2022, 6 in 2023, 1 in 2024 and 7 in 2026) and are excluded
+  from all spatial work (F2 crash-level, F3 area counts and shares, F4); they
+  remain in F1's aspatial classification totals and crash-row counts. The 2026
+  dataset is `2026-2df2a3` (“2026”): 353 crashes, 346 trusted spatial rows (7
+  untrusted), 477 deaths and 821 injuries, built with dated Wayback release
+  12718 (2026-12-17).
+- The base OSM infrastructure snapshot (2026) is a single dated extract (OSM
+  base `2026-12-16T21:21:18Z`, fetched `2026-12-21T07:42:29+00:00`) with partial
   coverage: **4,187 raw mapped elements were deduplicated to 2,980 physical
-  features (1,207 merged/removed)**. Railway level crossings are restricted to
+  features (1,207 merged/removed)**. The 2015–2025 annual snapshots come from
+  Geofabrik extracts dated 1 January of the following year; their mapped counts
+  grow over time and reflect what OSM had mapped by each extract date, so
+  counts are not directly comparable across years as a complete inventory.
+  Railway level crossings are restricted to
   mapped `railway=level_crossing` nodes shared by both an N1 highway way (ref
   contains `N1`) and a mapped railway way, with divided-carriageway N1 clusters
   within 100 m merged into one physical crossing; side-road, service and yard
@@ -868,17 +1039,18 @@ cleanly when `data/` is absent.
   pretrained segmentation model, not ground survey; the N1 land cover is
   inferred. District matching in F2 relies on Nominatim reverse geocoding and
   cannot be field-verified beyond the returned district.
-- Module 2 has **24 tracked sites but 21 matched pairs** (`S06`, `S23` and
-  `S24` unmatched; the fixed control snapshot predates the 2026 dataset) and
-  paired tests are exploratory: only 18 inferential tests are valid, BH-FDR
-  q-values are computed within that 18-test family, 21 comparisons are
-  descriptive only (15 circular with the urban/rural proxy) and 14 low-count
-  contrasts (13 infrastructure rows and one road-geometry row) are not tested.
-  Crash-level p-values are descriptive separation only. The hotspot/control
-  comparison is an observational contrast, not a causal evaluation. Module 4
-  reports spatial associations only; category-mix chi-square tests are
-  exploratory with expected cells below 5, and the F4 trend ignores the year
-  filter.
+- Module 2 has **34 tracked sites but 21 matched pairs** (`S06` and `S23`–`S34`
+  unmatched; the fixed control snapshot was built when only S01–S24 existed)
+  and paired tests are exploratory: only 16 inferential tests are valid, BH-FDR
+  q-values are computed within that 16-test family (5 survive FDR, 4 nominal
+  only), 21 comparisons are descriptive only (15 circular with the urban/rural
+  proxy, 6 contextual) and 16 low-count contrasts (15 infrastructure rows and
+  `sharp_turns_ge_30deg`) are not tested — the remaining road-geometry metric
+  `curvature_deg_per_km` is valid but not significant (p = 0.585). Crash-level
+  p-values are descriptive separation only. The hotspot/control comparison is an
+  observational contrast, not a causal evaluation. Module 4 reports spatial
+  associations only; category-mix chi-square tests are exploratory with expected
+  cells below 5, and the F4 trend ignores the year filter.
 - Hotspot status labels (“persistent”, “declining”, “emerging”,
   “disappeared”) describe presence in the exported top lists and hotspot crash
   counts; they do not prove that a location is safe or unsafe. F3 tracked-area
@@ -945,6 +1117,10 @@ n1_hotspot_web/
 ├── research_build_controls.py  matched non-hotspot N1 control sites
 ├── tests/
 │   └── test_research.py unittest suite for the research suite
+├── docs/
+│   ├── methodology.html          methodology source (annual tables filled at build time)
+│   ├── build_methodology_pdf.py  fills tables + renders PDF with headless Chrome
+│   └── N1_Hotspot_Lab_Methodology.pdf  full project methodology PDF
 ├── wsgi.py              production entry point for Gunicorn / Render
 ├── render.yaml          free Render web service blueprint
 ├── road_cache_N1.json   cached OpenStreetMap N1 centreline (optional snapping)
